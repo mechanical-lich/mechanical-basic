@@ -104,6 +104,10 @@ func (t *Tokenizer) NextToken() (Token, error) {
 		return t.makeToken(TOKEN_LPAREN, "("), nil
 	case ')':
 		return t.makeToken(TOKEN_RPAREN, ")"), nil
+	case '[':
+		return t.makeToken(TOKEN_LBRACKET, "["), nil
+	case ']':
+		return t.makeToken(TOKEN_RBRACKET, "]"), nil
 	case ',':
 		return t.makeToken(TOKEN_COMMA, ","), nil
 	case ':':

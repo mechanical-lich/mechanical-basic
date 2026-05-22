@@ -86,6 +86,22 @@ Will reuse scope if available:
 X = 5
 ```
 
+### Arrays
+Declare an array with `DIM`. As in classic BASIC, `DIM A(N)` allocates **N+1 slots** with valid indices `0..N`. Read and write slots with bracket syntax `A[i]`. Slots default to `0` and may hold any value type (int, float, string, bool).
+```
+DIM scores(10)         # 11 slots: indices 0..10
+scores[0] = 100
+scores[1] = scores[0] + 5
+FOR I = 0 TO 10
+    scores[I] = I * I
+NEXT I
+PRINT scores[5]        # 25
+
+scores[5] += 1         # Compound assignment works on slots
+scores[5]++            # As does ++ and --
+```
+Arrays follow the same scoping rules as scalar variables — `DIM` inside a function creates a local array; `DIM` at top level creates a global one. Indexing out of bounds is a runtime error.
+
 ### Operations
 Supported operations
 Numeric:

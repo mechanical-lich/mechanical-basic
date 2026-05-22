@@ -70,6 +70,53 @@ x = "Test " + 1               # "Test 1"
 x = "Value: " + 3.14          # "Value: 3.14"
 ```
 
+## Arrays
+
+Declare an array with `DIM`. As in classic BASIC, `DIM A(N)` allocates **N+1 slots** with valid indices `0..N`. Read and write slots with bracket syntax `A[i]` (brackets, not parens, to keep `A(i)` available for function calls).
+
+```basic
+DIM scores(10)         # 11 slots: indices 0..10
+scores[0] = 100
+scores[1] = scores[0] + 5
+
+FOR I = 0 TO 10
+    scores[I] = I * I
+NEXT I
+PRINT scores[5]        # 25
+```
+
+### Slot Operations
+
+All scalar assignment operators work on array slots:
+
+```basic
+DIM A(3)
+A[1] = 10
+A[1] += 5    # Compound assignment
+A[1]++       # Increment
+A[1]--       # Decrement
+```
+
+### Array Element Types
+
+Slots are dynamically typed — any value type may be stored, and a single array can mix types. Slots default to `0` after `DIM`.
+
+```basic
+DIM mixed(3)
+mixed[0] = 1
+mixed[1] = "hello"
+mixed[2] = true
+mixed[3] = 3.14
+```
+
+### Array Scope
+
+Arrays follow the same scope rules as scalar variables. A `DIM` inside a function creates a local array that is gone when the function returns; `DIM` at top level creates a global array.
+
+### Bounds Checking
+
+Reading or writing an index outside `0..N` is a runtime error.
+
 ## Conditionals
 
 ### Basic If Statement

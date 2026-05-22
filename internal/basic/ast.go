@@ -63,16 +63,27 @@ type LetStatement struct {
 func (s *LetStatement) node()      {}
 func (s *LetStatement) statement() {}
 
-// AssignStatement represents: x = expr, x += 1, x++, x--
+// AssignStatement represents: x = expr, x += 1, x++, x--, A[i] = expr
 type AssignStatement struct {
 	Pos
 	Name     string
+	Index    Expression // non-nil when assigning to an array slot: A[i] = ...
 	Operator TokenType  // TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ, TOKEN_PLUS_PLUS, TOKEN_MINUS_MINUS
 	Value    Expression // nil for ++ and --
 }
 
 func (s *AssignStatement) node()      {}
 func (s *AssignStatement) statement() {}
+
+// DimStatement represents: DIM A(size) — allocates an array with size+1 slots (indices 0..size)
+type DimStatement struct {
+	Pos
+	Name string
+	Size Expression
+}
+
+func (s *DimStatement) node()      {}
+func (s *DimStatement) statement() {}
 
 // IfStatement represents: IF cond THEN ... [ELSEIF cond THEN ...] [ELSE ...] ENDIF
 type IfStatement struct {
@@ -230,3 +241,13 @@ type CallExpr struct {
 
 func (e *CallExpr) node()       {}
 func (e *CallExpr) expression() {}
+
+// IndexExpr represents an array index read: A[i]
+type IndexExpr struct {
+	Pos
+	Name  string
+	Index Expression
+}
+
+func (e *IndexExpr) node()       {}
+func (e *IndexExpr) expression() {}

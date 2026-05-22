@@ -35,6 +35,7 @@ const (
 	TOKEN_AND
 	TOKEN_OR
 	TOKEN_NOT
+	TOKEN_DIM
 
 	// Operators
 	TOKEN_PLUS        // +
@@ -53,10 +54,12 @@ const (
 	TOKEN_MINUS_MINUS // --
 
 	// Delimiters
-	TOKEN_LPAREN // (
-	TOKEN_RPAREN // )
-	TOKEN_COMMA  // ,
-	TOKEN_COLON  // :
+	TOKEN_LPAREN   // (
+	TOKEN_RPAREN   // )
+	TOKEN_LBRACKET // [
+	TOKEN_RBRACKET // ]
+	TOKEN_COMMA    // ,
+	TOKEN_COLON    // :
 )
 
 // Token represents a lexical token with its type, value, and position
@@ -112,6 +115,9 @@ func (t TokenType) String() string {
 		TOKEN_MINUS_MINUS: "MINUS_MINUS",
 		TOKEN_LPAREN:      "LPAREN",
 		TOKEN_RPAREN:      "RPAREN",
+		TOKEN_LBRACKET:    "LBRACKET",
+		TOKEN_RBRACKET:    "RBRACKET",
+		TOKEN_DIM:         "DIM",
 		TOKEN_COMMA:       "COMMA",
 		TOKEN_COLON:       "COLON",
 	}
@@ -140,6 +146,7 @@ var keywords = map[string]TokenType{
 	"and":         TOKEN_AND,
 	"or":          TOKEN_OR,
 	"not":         TOKEN_NOT,
+	"dim":         TOKEN_DIM,
 	"true":        TOKEN_TRUE,
 	"false":       TOKEN_FALSE,
 }

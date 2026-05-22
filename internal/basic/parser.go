@@ -72,6 +72,8 @@ func (p *Parser) parseStatement() (Statement, error) {
 		return p.parseReturnStatement()
 	case TOKEN_PRINT:
 		return p.parsePrintStatement()
+	case TOKEN_DIM:
+		return p.parseDimStatement()
 	case TOKEN_IDENTIFIER:
 		return p.parseIdentifierStatement()
 	default:
@@ -114,6 +116,41 @@ func (p *Parser) parseIdentifierStatement() (Statement, error) {
 	name := p.current.Value
 	p.advance()
 
+	// Array slot assignment: A[i] = expr (and +=, -=, ++, --)
+	if p.current.Type == TOKEN_LBRACKET {
+		p.advance() // consume [
+		indexExpr, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		if p.current.Type != TOKEN_RBRACKET {
+			return nil, p.error("expected ']' after array index")
+		}
+		p.advance() // consume ]
+
+		switch p.current.Type {
+		case TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ:
+			op := p.current.Type
+			p.advance()
+			value, err := p.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+			p.consumeNewlineOrEOF()
+			return &AssignStatement{Pos: pos, Name: name, Index: indexExpr, Operator: op, Value: value}, nil
+		case TOKEN_PLUS_PLUS:
+			p.advance()
+			p.consumeNewlineOrEOF()
+			return &AssignStatement{Pos: pos, Name: name, Index: indexExpr, Operator: TOKEN_PLUS_PLUS, Value: nil}, nil
+		case TOKEN_MINUS_MINUS:
+			p.advance()
+			p.consumeNewlineOrEOF()
+			return &AssignStatement{Pos: pos, Name: name, Index: indexExpr, Operator: TOKEN_MINUS_MINUS, Value: nil}, nil
+		default:
+			return nil, p.error("expected assignment operator after array index")
+		}
+	}
+
 	// Check for assignment operators
 	switch p.current.Type {
 	case TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ:
@@ -152,6 +189,40 @@ func (p *Parser) parseIdentifierStatement() (Statement, error) {
 	default:
 		return nil, p.error("expected assignment operator or function call after identifier")
 	}
+}
+
+// parseDimStatement parses: DIM name(size)
+func (p *Parser) parseDimStatement() (*DimStatement, error) {
+	stmt := &DimStatement{
+		Pos: Pos{Line: p.current.Line, Column: p.current.Column},
+	}
+
+	p.advance() // consume DIM
+
+	if p.current.Type != TOKEN_IDENTIFIER {
+		return nil, p.error("expected identifier after DIM")
+	}
+	stmt.Name = p.current.Value
+	p.advance()
+
+	if p.current.Type != TOKEN_LPAREN {
+		return nil, p.error("expected '(' after array name in DIM")
+	}
+	p.advance()
+
+	sizeExpr, err := p.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	stmt.Size = sizeExpr
+
+	if p.current.Type != TOKEN_RPAREN {
+		return nil, p.error("expected ')' after array size in DIM")
+	}
+	p.advance()
+
+	p.consumeNewlineOrEOF()
+	return stmt, nil
 }
 
 // parseIfStatement parses: IF cond THEN ... [ELSEIF cond THEN ...] [ELSE ...] ENDIF
@@ -534,6 +605,24 @@ func (p *Parser) parseCall() (Expression, error) {
 		}
 
 		return &CallExpr{Pos: pos, Name: ident.Name, Args: args}, nil
+	}
+
+	// Check for array index read: A[i]
+	if ident, ok := expr.(*Identifier); ok && p.current.Type == TOKEN_LBRACKET {
+		pos := ident.Pos
+		p.advance() // consume [
+
+		indexExpr, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+
+		if p.current.Type != TOKEN_RBRACKET {
+			return nil, p.error("expected ']' after array index")
+		}
+		p.advance() // consume ]
+
+		return &IndexExpr{Pos: pos, Name: ident.Name, Index: indexExpr}, nil
 	}
 
 	return expr, nil

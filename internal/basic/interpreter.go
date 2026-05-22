@@ -241,6 +241,8 @@ func (i *Interpreter) executeStatement(stmt Statement) error {
 		return i.executeLetStatement(s)
 	case *AssignStatement:
 		return i.executeAssignStatement(s)
+	case *DimStatement:
+		return i.executeDimStatement(s)
 	case *IfStatement:
 		return i.executeIfStatement(s)
 	case *ForStatement:
@@ -276,6 +278,10 @@ func (i *Interpreter) executeLetStatement(stmt *LetStatement) error {
 
 func (i *Interpreter) executeAssignStatement(stmt *AssignStatement) error {
 	name := strings.ToLower(stmt.Name)
+
+	if stmt.Index != nil {
+		return i.executeIndexedAssign(stmt, name)
+	}
 
 	switch stmt.Operator {
 	case TOKEN_PLUS_PLUS:
@@ -475,6 +481,8 @@ func (i *Interpreter) evaluateExpression(expr Expression) (interface{}, error) {
 		return e.Value, nil
 	case *Identifier:
 		return i.getVariable(strings.ToLower(e.Name))
+	case *IndexExpr:
+		return i.evaluateIndexExpr(e)
 	case *BinaryExpr:
 		return i.evaluateBinaryExpr(e)
 	case *UnaryExpr:
@@ -866,4 +874,135 @@ func (i *Interpreter) runtimeError(node Node, format string, args ...interface{}
 	line, col := node.Position()
 	msg := fmt.Sprintf(format, args...)
 	return fmt.Errorf("runtime error at line %d, column %d: %s", line, col, msg)
+}
+
+// -----------------------------------------------------------------------------
+// Arrays
+// -----------------------------------------------------------------------------
+
+// executeDimStatement allocates an array with size+1 slots (indices 0..size).
+// Slots default to int(0). DIM always declares in the current scope (like LET).
+func (i *Interpreter) executeDimStatement(stmt *DimStatement) error {
+	sizeVal, err := i.evaluateExpression(stmt.Size)
+	if err != nil {
+		return err
+	}
+
+	size, ok := i.toInt(sizeVal)
+	if !ok {
+		return i.runtimeError(stmt, "DIM size must be numeric")
+	}
+	if size < 0 {
+		return i.runtimeError(stmt, "DIM size must be non-negative, got %d", size)
+	}
+
+	arr := make([]interface{}, size+1)
+	for k := range arr {
+		arr[k] = 0
+	}
+
+	i.currentScope()[strings.ToLower(stmt.Name)] = arr
+	return nil
+}
+
+// evaluateIndexExpr reads A[i] — looks up the array, evaluates the index, bounds-checks, returns the slot.
+func (i *Interpreter) evaluateIndexExpr(expr *IndexExpr) (interface{}, error) {
+	name := strings.ToLower(expr.Name)
+	val, err := i.getVariable(name)
+	if err != nil {
+		return nil, err
+	}
+
+	arr, ok := val.([]interface{})
+	if !ok {
+		return nil, i.runtimeError(expr, "%s is not an array", expr.Name)
+	}
+
+	idxVal, err := i.evaluateExpression(expr.Index)
+	if err != nil {
+		return nil, err
+	}
+
+	idx, ok := i.toInt(idxVal)
+	if !ok {
+		return nil, i.runtimeError(expr, "array index must be numeric")
+	}
+
+	if idx < 0 || idx >= len(arr) {
+		return nil, i.runtimeError(expr, "array index %d out of bounds (0..%d)", idx, len(arr)-1)
+	}
+
+	return arr[idx], nil
+}
+
+// executeIndexedAssign handles A[i] = expr, A[i] += expr, A[i]++, etc.
+func (i *Interpreter) executeIndexedAssign(stmt *AssignStatement, name string) error {
+	val, err := i.getVariable(name)
+	if err != nil {
+		return err
+	}
+
+	arr, ok := val.([]interface{})
+	if !ok {
+		return i.runtimeError(stmt, "%s is not an array", stmt.Name)
+	}
+
+	idxVal, err := i.evaluateExpression(stmt.Index)
+	if err != nil {
+		return err
+	}
+
+	idx, ok := i.toInt(idxVal)
+	if !ok {
+		return i.runtimeError(stmt, "array index must be numeric")
+	}
+
+	if idx < 0 || idx >= len(arr) {
+		return i.runtimeError(stmt, "array index %d out of bounds (0..%d)", idx, len(arr)-1)
+	}
+
+	switch stmt.Operator {
+	case TOKEN_EQ:
+		newVal, err := i.evaluateExpression(stmt.Value)
+		if err != nil {
+			return err
+		}
+		arr[idx] = newVal
+	case TOKEN_PLUS_EQ:
+		addend, err := i.evaluateExpression(stmt.Value)
+		if err != nil {
+			return err
+		}
+		newVal, err := i.addValues(arr[idx], addend)
+		if err != nil {
+			return i.runtimeError(stmt, "cannot add %T to %T", addend, arr[idx])
+		}
+		arr[idx] = newVal
+	case TOKEN_MINUS_EQ:
+		subtrahend, err := i.evaluateExpression(stmt.Value)
+		if err != nil {
+			return err
+		}
+		newVal, err := i.subtractValues(arr[idx], subtrahend)
+		if err != nil {
+			return i.runtimeError(stmt, "cannot subtract %T from %T", subtrahend, arr[idx])
+		}
+		arr[idx] = newVal
+	case TOKEN_PLUS_PLUS:
+		newVal, err := i.addValues(arr[idx], 1)
+		if err != nil {
+			return i.runtimeError(stmt, "cannot increment %T", arr[idx])
+		}
+		arr[idx] = newVal
+	case TOKEN_MINUS_MINUS:
+		newVal, err := i.subtractValues(arr[idx], 1)
+		if err != nil {
+			return i.runtimeError(stmt, "cannot decrement %T", arr[idx])
+		}
+		arr[idx] = newVal
+	default:
+		return i.runtimeError(stmt, "unknown assignment operator: %s", stmt.Operator)
+	}
+
+	return nil
 }
