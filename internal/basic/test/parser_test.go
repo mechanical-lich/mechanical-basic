@@ -335,8 +335,8 @@ func TestParseFunctionCallNoArgs(t *testing.T) {
 	let := prog.Statements[0].(*basic.LetStatement)
 	call := let.Value.(*basic.CallExpr)
 
-	if call.Name != "getX" {
-		t.Errorf("expected name 'getX', got %q", call.Name)
+	if call.Name != "getx" {
+		t.Errorf("expected name 'getx', got %q", call.Name)
 	}
 	if len(call.Args) != 0 {
 		t.Errorf("expected 0 args, got %d", len(call.Args))
@@ -353,8 +353,8 @@ func TestParseFunctionCallAsStatement(t *testing.T) {
 	}
 
 	call := exprStmt.Expr.(*basic.CallExpr)
-	if call.Name != "doSomething" {
-		t.Errorf("expected name 'doSomething', got %q", call.Name)
+	if call.Name != "dosomething" {
+		t.Errorf("expected name 'dosomething', got %q", call.Name)
 	}
 }
 

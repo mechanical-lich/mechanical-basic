@@ -256,9 +256,15 @@ func (t *Tokenizer) scanIdentifier() Token {
 	// Check if it's a keyword
 	tokenType := LookupKeyword(lower)
 
+	// Identifiers are stored lowercase so the interpreter never needs ToLower at runtime.
+	tokenValue := value
+	if tokenType == TOKEN_IDENTIFIER {
+		tokenValue = lower
+	}
+
 	return Token{
 		Type:   tokenType,
-		Value:  value,
+		Value:  tokenValue,
 		Line:   t.line,
 		Column: t.startCol,
 	}

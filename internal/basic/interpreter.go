@@ -29,6 +29,11 @@ type Interpreter struct {
 	// Variable scopes (stack for function calls)
 	scopes []map[string]interface{}
 
+	// Preallocated local scope and scope stack — reused on every Call() to avoid
+	// allocating a new map and slice each invocation.
+	localScope map[string]interface{}
+	scopeStack []map[string]interface{}
+
 	// AST cache keyed by code hash
 	astCache map[string]*Program
 
@@ -45,11 +50,16 @@ type Interpreter struct {
 
 // NewInterpreter creates a new interpreter instance
 func NewInterpreter() *Interpreter {
+	globalScope := make(map[string]interface{})
+	localScope := make(map[string]interface{})
+	scopeStack := []map[string]interface{}{globalScope, localScope}
 	return &Interpreter{
 		externalFuncs: make(map[string]ExternalFunc),
 		userFuncs:     make(map[string]*FunctionStatement),
-		globalScope:   make(map[string]interface{}),
-		scopes:        []map[string]interface{}{make(map[string]interface{})},
+		globalScope:   globalScope,
+		localScope:    localScope,
+		scopeStack:    scopeStack,
+		scopes:        scopeStack,
 		astCache:      make(map[string]*Program),
 		maxIterations: MaxIterations,
 		printFunc:     func(v interface{}) { fmt.Println(v) },
@@ -89,15 +99,16 @@ func (i *Interpreter) Load(code string) error {
 		return err
 	}
 
-	// Reset state for new script
+	// Reset state for new script.
+	// clear() reuses existing map memory so scopeStack[0] remains valid.
 	i.userFuncs = make(map[string]*FunctionStatement)
-	i.globalScope = make(map[string]interface{})
+	clear(i.globalScope)
 
 	// Collect top-level statements and function definitions
 	var topLevelStatements []Statement
 	for _, stmt := range prog.Statements {
 		if fn, ok := stmt.(*FunctionStatement); ok {
-			i.userFuncs[strings.ToLower(fn.Name)] = fn
+			i.userFuncs[fn.Name] = fn
 		} else {
 			topLevelStatements = append(topLevelStatements, stmt)
 		}
@@ -142,12 +153,13 @@ func (i *Interpreter) Call(funcName string, args ...interface{}) (interface{}, e
 	i.returnFlag = false
 	i.returnValue = nil
 
-	// Start with global scope + fresh local scope for function
-	i.scopes = []map[string]interface{}{i.globalScope, make(map[string]interface{})}
+	// Reuse the preallocated local scope — clear it then wire into scope stack.
+	clear(i.localScope)
+	i.scopes = i.scopeStack
 
 	// Bind parameters to the local scope (top of stack)
 	for idx, param := range fn.Params {
-		i.currentScope()[strings.ToLower(param)] = args[idx]
+		i.currentScope()[param] = args[idx]
 	}
 
 	// Execute function body
@@ -209,7 +221,7 @@ func (i *Interpreter) executeProgram(prog *Program) error {
 	// First pass: collect function definitions
 	for _, stmt := range prog.Statements {
 		if fn, ok := stmt.(*FunctionStatement); ok {
-			i.userFuncs[strings.ToLower(fn.Name)] = fn
+			i.userFuncs[fn.Name] = fn
 		}
 	}
 
@@ -272,12 +284,12 @@ func (i *Interpreter) executeLetStatement(stmt *LetStatement) error {
 	}
 
 	// LET always creates/overwrites in current scope
-	i.currentScope()[strings.ToLower(stmt.Name)] = value
+	i.currentScope()[stmt.Name] = value
 	return nil
 }
 
 func (i *Interpreter) executeAssignStatement(stmt *AssignStatement) error {
-	name := strings.ToLower(stmt.Name)
+	name := stmt.Name
 
 	if stmt.Index != nil {
 		return i.executeIndexedAssign(stmt, name)
@@ -404,7 +416,7 @@ func (i *Interpreter) executeForStatement(stmt *ForStatement) error {
 	i.pushScope()
 	defer i.popScope()
 
-	varName := strings.ToLower(stmt.Variable)
+	varName := stmt.Variable
 
 	for j := startInt; j <= endInt; j++ {
 		// Check infinite loop protection
@@ -480,7 +492,7 @@ func (i *Interpreter) evaluateExpression(expr Expression) (interface{}, error) {
 	case *BoolLiteral:
 		return e.Value, nil
 	case *Identifier:
-		return i.getVariable(strings.ToLower(e.Name))
+		return i.getVariable(e.Name)
 	case *IndexExpr:
 		return i.evaluateIndexExpr(e)
 	case *BinaryExpr:
@@ -567,7 +579,7 @@ func (i *Interpreter) evaluateUnaryExpr(expr *UnaryExpr) (interface{}, error) {
 }
 
 func (i *Interpreter) evaluateCallExpr(expr *CallExpr) (interface{}, error) {
-	name := strings.ToLower(expr.Name)
+	name := expr.Name
 
 	// Evaluate arguments
 	args := make([]interface{}, len(expr.Args))
@@ -603,7 +615,7 @@ func (i *Interpreter) callUserFunction(fn *FunctionStatement, args []interface{}
 
 	// Bind parameters
 	for idx, param := range fn.Params {
-		i.currentScope()[strings.ToLower(param)] = args[idx]
+		i.currentScope()[param] = args[idx]
 	}
 
 	// Save and restore return state
@@ -901,13 +913,13 @@ func (i *Interpreter) executeDimStatement(stmt *DimStatement) error {
 		arr[k] = 0
 	}
 
-	i.currentScope()[strings.ToLower(stmt.Name)] = arr
+	i.currentScope()[stmt.Name] = arr
 	return nil
 }
 
 // evaluateIndexExpr reads A[i] — looks up the array, evaluates the index, bounds-checks, returns the slot.
 func (i *Interpreter) evaluateIndexExpr(expr *IndexExpr) (interface{}, error) {
-	name := strings.ToLower(expr.Name)
+	name := expr.Name
 	val, err := i.getVariable(name)
 	if err != nil {
 		return nil, err
