@@ -4,4 +4,3 @@
     - Math: POW, ABS, TAN, SIN, COS 
     - String: LEN
     - Random: RND
-- Outside in functional calling.  IE Go code calls a specific function in the script like `update()` or `handleHit()`

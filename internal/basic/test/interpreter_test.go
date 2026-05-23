@@ -853,6 +853,116 @@ endfunction
 	}
 }
 
+// TestScopePoolIsolation verifies that scope maps returned to the pool are fully
+// cleared, so locals from one call never appear in a subsequent call.
+func TestScopePoolIsolation(t *testing.T) {
+	interp, _ := newTestInterpreter()
+
+	err := interp.Load(`
+function setLocals():
+    let a = 100
+    let b = 200
+    let c = 300
+    return a + b + c
+endfunction
+
+function readLocals():
+    return a
+endfunction
+`)
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+
+	result, err := interp.Call("setLocals")
+	if err != nil {
+		t.Fatalf("Call setLocals error: %v", err)
+	}
+	if result != 600 {
+		t.Errorf("expected 600, got %v", result)
+	}
+
+	// readLocals should not see 'a' from the previous call's recycled scope.
+	_, err = interp.Call("readLocals")
+	if err == nil {
+		t.Error("expected undefined variable error — scope from previous call leaked into pool")
+	}
+	if !strings.Contains(err.Error(), "undefined variable") {
+		t.Errorf("expected 'undefined variable' error, got: %v", err)
+	}
+}
+
+// TestCachedProgramFunctionsWork verifies that functions defined in a cached
+// program work correctly on every Interpret call, not just the first.
+func TestCachedProgramFunctionsWork(t *testing.T) {
+	interp, output := newTestInterpreter()
+
+	code := `
+function double(n):
+    return n * 2
+endfunction
+
+let result = double(7)
+print result
+`
+	for run := 0; run < 3; run++ {
+		if err := interp.Interpret(code); err != nil {
+			t.Fatalf("run %d: Interpret error: %v", run, err)
+		}
+	}
+
+	if len(*output) != 3 {
+		t.Fatalf("expected 3 outputs, got %d", len(*output))
+	}
+	for i, v := range *output {
+		if v != 14 {
+			t.Errorf("run %d: expected 14, got %v", i, v)
+		}
+	}
+}
+
+// TestLoadReloadResetsState verifies that calling Load a second time replaces
+// the previous script's functions and does not leave stale definitions behind.
+func TestLoadReloadResetsState(t *testing.T) {
+	interp := basic.NewInterpreter()
+
+	err := interp.Load(`
+function oldFunc():
+    return 1
+endfunction
+`)
+	if err != nil {
+		t.Fatalf("first Load error: %v", err)
+	}
+	if !interp.HasFunction("oldFunc") {
+		t.Fatal("expected oldFunc after first Load")
+	}
+
+	err = interp.Load(`
+function newFunc():
+    return 2
+endfunction
+`)
+	if err != nil {
+		t.Fatalf("second Load error: %v", err)
+	}
+
+	if interp.HasFunction("oldFunc") {
+		t.Error("oldFunc should not exist after reloading with a different script")
+	}
+	if !interp.HasFunction("newFunc") {
+		t.Error("newFunc should exist after second Load")
+	}
+
+	result, err := interp.Call("newFunc")
+	if err != nil {
+		t.Fatalf("Call newFunc error: %v", err)
+	}
+	if result != 2 {
+		t.Errorf("expected 2, got %v", result)
+	}
+}
+
 func toFloat(v interface{}) float64 {
 	switch val := v.(type) {
 	case float64:

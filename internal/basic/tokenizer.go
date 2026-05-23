@@ -34,7 +34,7 @@ func Tokenize(input string) ([]Token, error) {
 
 // ScanAll scans all tokens from the input
 func (t *Tokenizer) ScanAll() ([]Token, error) {
-	var tokens []Token
+	tokens := make([]Token, 0, 64)
 
 	for {
 		tok, err := t.NextToken()

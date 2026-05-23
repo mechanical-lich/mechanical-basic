@@ -9,7 +9,7 @@ import (
 var benchSmallProgram = `
 LET x = 1
 LET y = 2
-PRINT x + y
+LET z = x + y
 `
 
 var benchLoopProgram = `
@@ -17,7 +17,6 @@ LET sum = 0
 FOR i = 1 TO 100
     sum = sum + i
 NEXT
-PRINT sum
 `
 
 var benchFuncProgram = `
@@ -29,13 +28,28 @@ LET s = 0
 FOR i = 1 TO 100
     s = s + add(i, i)
 NEXT
-PRINT s
 `
 
 var benchExternalProgram = `
 FOR i = 1 TO 100
     noop(i)
 NEXT
+`
+
+var benchNestedLoopProgram = `
+LET sum = 0
+FOR i = 1 TO 20
+    FOR j = 1 TO 20
+        sum = sum + 1
+    NEXT
+NEXT
+`
+
+var benchCallProgram = `
+FUNCTION update(x, y):
+    LET result = x * y + x - y
+    RETURN result
+ENDFUNCTION
 `
 
 func BenchmarkInterpret_ParseAndExec(b *testing.B) {
@@ -92,6 +106,32 @@ func BenchmarkExternalCalls(b *testing.B) {
 	for n := 0; n < b.N; n++ {
 		if err := interp.Interpret(benchExternalProgram); err != nil {
 			b.Fatalf("interpret error: %v", err)
+		}
+	}
+}
+
+func BenchmarkNestedLoops(b *testing.B) {
+	b.ReportAllocs()
+	interp := basic.NewInterpreter()
+	for n := 0; n < b.N; n++ {
+		if err := interp.Interpret(benchNestedLoopProgram); err != nil {
+			b.Fatalf("interpret error: %v", err)
+		}
+	}
+}
+
+// BenchmarkCall measures the hot path for game-loop style usage: Load once,
+// then Call a function repeatedly with arguments.
+func BenchmarkCall(b *testing.B) {
+	b.ReportAllocs()
+	interp := basic.NewInterpreter()
+	if err := interp.Load(benchCallProgram); err != nil {
+		b.Fatalf("load error: %v", err)
+	}
+	b.ResetTimer()
+	for n := 0; n < b.N; n++ {
+		if _, err := interp.Call("update", 3, 7); err != nil {
+			b.Fatalf("call error: %v", err)
 		}
 	}
 }

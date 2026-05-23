@@ -1,13 +1,30 @@
 package basic
 
 import (
-	"crypto/sha256"
 	"fmt"
+	"hash/fnv"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 // MaxIterations is the default limit for loop iterations to prevent infinite loops
 const MaxIterations = 100000
+
+// cachedProgram holds a parsed AST alongside the precomputed function/statement split,
+// so executeProgram never has to re-scan statements or re-allocate the function map.
+type cachedProgram struct {
+	program   *Program
+	userFuncs map[string]*FunctionStatement
+	topLevel  []Statement
+}
+
+// scopePool recycles scope maps to avoid a heap allocation on every function call and loop.
+var scopePool = sync.Pool{
+	New: func() interface{} {
+		return make(map[string]interface{}, 8)
+	},
+}
 
 // ExternalFunc is the signature for registered external functions
 type ExternalFunc func(args ...interface{}) (interface{}, error)
@@ -34,8 +51,8 @@ type Interpreter struct {
 	localScope map[string]interface{}
 	scopeStack []map[string]interface{}
 
-	// AST cache keyed by code hash
-	astCache map[string]*Program
+	// AST cache keyed by code hash (stores precomputed split alongside the AST)
+	astCache map[string]*cachedProgram
 
 	// Configuration
 	maxIterations int       // Max loop iterations (infinite loop protection)
@@ -60,7 +77,7 @@ func NewInterpreter() *Interpreter {
 		localScope:    localScope,
 		scopeStack:    scopeStack,
 		scopes:        scopeStack,
-		astCache:      make(map[string]*Program),
+		astCache:      make(map[string]*cachedProgram),
 		maxIterations: MaxIterations,
 		printFunc:     func(v interface{}) { fmt.Println(v) },
 	}
@@ -83,46 +100,38 @@ func (i *Interpreter) SetPrintFunc(fn PrintFunc) {
 
 // Interpret executes the given code string
 func (i *Interpreter) Interpret(code string) error {
-	prog, err := i.getOrParseProgram(code)
+	cp, err := i.getOrParseProgram(code)
 	if err != nil {
 		return err
 	}
 
-	return i.executeProgram(prog)
+	return i.executeProgram(cp)
 }
 
 // Load parses the code, registers function definitions, and executes top-level code.
 // Top-level variables are stored in global scope and persist between function calls.
 func (i *Interpreter) Load(code string) error {
-	prog, err := i.getOrParseProgram(code)
+	cp, err := i.getOrParseProgram(code)
 	if err != nil {
 		return err
 	}
 
-	// Reset state for new script.
-	// clear() reuses existing map memory so scopeStack[0] remains valid.
-	i.userFuncs = make(map[string]*FunctionStatement)
+	// Reset state for new script. Build a fresh userFuncs map from the cached one
+	// so Load always starts clean without mutating the shared cached map.
+	i.userFuncs = make(map[string]*FunctionStatement, len(cp.userFuncs))
+	for k, v := range cp.userFuncs {
+		i.userFuncs[k] = v
+	}
 	clear(i.globalScope)
 
-	// Collect top-level statements and function definitions
-	var topLevelStatements []Statement
-	for _, stmt := range prog.Statements {
-		if fn, ok := stmt.(*FunctionStatement); ok {
-			i.userFuncs[fn.Name] = fn
-		} else {
-			topLevelStatements = append(topLevelStatements, stmt)
-		}
-	}
-
-	// Execute top-level code now, storing variables in global scope
-	if len(topLevelStatements) > 0 {
+	if len(cp.topLevel) > 0 {
 		i.iterationCount = 0
 		i.breakFlag = false
 		i.returnFlag = false
 		i.returnValue = nil
 		i.scopes = []map[string]interface{}{i.globalScope}
 
-		for _, stmt := range topLevelStatements {
+		for _, stmt := range cp.topLevel {
 			if err := i.executeStatement(stmt); err != nil {
 				return fmt.Errorf("error in top-level code: %w", err)
 			}
@@ -176,18 +185,18 @@ func (i *Interpreter) HasFunction(funcName string) bool {
 	return ok
 }
 
-// Validate checks the given code for syntax errors without executing it
+// Validate checks the given code for syntax errors without executing it.
 func (i *Interpreter) Validate(code string) error {
 	_, err := i.getOrParseProgram(code)
 	return err
 }
 
-// getOrParseProgram returns a cached AST or parses and caches the code
-func (i *Interpreter) getOrParseProgram(code string) (*Program, error) {
+// getOrParseProgram returns a cached program or parses, splits, and caches the code.
+func (i *Interpreter) getOrParseProgram(code string) (*cachedProgram, error) {
 	hash := i.hashCode(code)
 
-	if prog, ok := i.astCache[hash]; ok {
-		return prog, nil
+	if cp, ok := i.astCache[hash]; ok {
+		return cp, nil
 	}
 
 	tokens, err := Tokenize(code)
@@ -200,41 +209,40 @@ func (i *Interpreter) getOrParseProgram(code string) (*Program, error) {
 		return nil, err
 	}
 
-	i.astCache[hash] = prog
-	return prog, nil
+	// Precompute the function/top-level split once so executeProgram never has to.
+	userFuncs := make(map[string]*FunctionStatement)
+	var topLevel []Statement
+	for _, stmt := range prog.Statements {
+		if fn, ok := stmt.(*FunctionStatement); ok {
+			userFuncs[fn.Name] = fn
+		} else {
+			topLevel = append(topLevel, stmt)
+		}
+	}
+
+	cp := &cachedProgram{program: prog, userFuncs: userFuncs, topLevel: topLevel}
+	i.astCache[hash] = cp
+	return cp, nil
 }
 
 func (i *Interpreter) hashCode(code string) string {
-	h := sha256.Sum256([]byte(code))
-	return fmt.Sprintf("%x", h[:8])
+	h := fnv.New64a()
+	h.Write([]byte(code))
+	return strconv.FormatUint(h.Sum64(), 16)
 }
 
-// executeProgram runs the program
-func (i *Interpreter) executeProgram(prog *Program) error {
-	// Reset execution state
+// executeProgram runs the program using the precomputed cached split.
+func (i *Interpreter) executeProgram(cp *cachedProgram) error {
 	i.iterationCount = 0
 	i.breakFlag = false
 	i.returnFlag = false
 	i.returnValue = nil
-	i.userFuncs = make(map[string]*FunctionStatement)
+	i.userFuncs = cp.userFuncs
 
-	// First pass: collect function definitions
-	for _, stmt := range prog.Statements {
-		if fn, ok := stmt.(*FunctionStatement); ok {
-			i.userFuncs[fn.Name] = fn
-		}
-	}
-
-	// Second pass: execute top-level statements
-	for _, stmt := range prog.Statements {
-		if _, ok := stmt.(*FunctionStatement); ok {
-			continue // Skip function definitions
-		}
-
+	for _, stmt := range cp.topLevel {
 		if err := i.executeStatement(stmt); err != nil {
 			return err
 		}
-
 		if i.returnFlag {
 			break
 		}
@@ -823,9 +831,9 @@ func (i *Interpreter) toString(val interface{}) string {
 	case string:
 		return v
 	case int:
-		return fmt.Sprintf("%d", v)
+		return strconv.Itoa(v)
 	case float64:
-		return fmt.Sprintf("%g", v)
+		return strconv.FormatFloat(v, 'g', -1, 64)
 	case bool:
 		if v {
 			return "true"
@@ -847,12 +855,16 @@ func (i *Interpreter) currentScope() map[string]interface{} {
 }
 
 func (i *Interpreter) pushScope() {
-	i.scopes = append(i.scopes, make(map[string]interface{}))
+	m := scopePool.Get().(map[string]interface{})
+	i.scopes = append(i.scopes, m)
 }
 
 func (i *Interpreter) popScope() {
 	if len(i.scopes) > 1 {
+		top := i.scopes[len(i.scopes)-1]
 		i.scopes = i.scopes[:len(i.scopes)-1]
+		clear(top)
+		scopePool.Put(top)
 	}
 }
 
