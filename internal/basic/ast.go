@@ -93,6 +93,14 @@ type IfStatement struct {
 	ThenBlock     []Statement
 	ElseIfClauses []ElseIfClause
 	ElseBlock     []Statement // nil if no ELSE
+
+	// Parse-time bookkeeping for the single-line form (see parser_if.go).
+	inline   bool // a statement follows THEN on the IF's own line
+	closed   bool // an ENDIF closed it; false for a single-line IF
+	endLine  int  // line of that ENDIF
+	hasElse  bool // an ELSE was seen, even if its block is empty
+	elseLine int  // line of that ELSE
+	height   int  // depth of block nesting at and below this statement
 }
 
 func (s *IfStatement) node()      {}
@@ -108,6 +116,7 @@ type ElseIfClause struct {
 // ForStatement represents: FOR i = start TO end ... NEXT i
 type ForStatement struct {
 	Pos
+	height   int
 	Variable string
 	Start    Expression
 	End      Expression
@@ -129,6 +138,7 @@ func (s *BreakStatement) statement() {}
 // FunctionStatement represents: FUNCTION name(params): ... ENDFUNCTION
 type FunctionStatement struct {
 	Pos
+	height int
 	Name   string
 	Params []string
 	Body   []Statement

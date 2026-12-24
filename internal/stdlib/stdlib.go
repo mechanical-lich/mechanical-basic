@@ -69,6 +69,9 @@ func Functions() map[string]Func {
 	for alias, target := range aliases {
 		fns[alias] = fns[target]
 	}
+	for name, fn := range numericFunctions() {
+		fns[name] = fn
+	}
 	return fns
 }
 

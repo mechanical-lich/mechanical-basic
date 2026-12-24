@@ -21,6 +21,15 @@ type Parser struct {
 
 	depth      int // nesting of expressions and blocks, to bound recursion
 	blockDepth int // 0 at top level
+
+	// blockEnds holds the terminator test of every block being parsed,
+	// outermost first.
+	blockEnds []func() bool
+
+	// spill holds statements that turned out to follow the IF statement just
+	// parsed rather than sit inside it (see parser_if.go). Whoever called
+	// parseStatement appends them after that statement.
+	spill []Statement
 }
 
 // maxParseDepth bounds how deeply expressions and blocks may nest, so a hostile
@@ -74,6 +83,16 @@ func (p *Parser) ParseProgram() (*Program, error) {
 			break
 		}
 
+		if p.atIfBranchEnd() {
+			promoted, err := p.promote(&program.Statements)
+			if err != nil {
+				return nil, err
+			}
+			if promoted {
+				continue
+			}
+		}
+
 		stmt, err := p.parseStatement()
 		if err != nil {
 			return nil, err
@@ -81,6 +100,7 @@ func (p *Parser) ParseProgram() (*Program, error) {
 		if stmt != nil {
 			program.Statements = append(program.Statements, stmt)
 		}
+		program.Statements = append(program.Statements, p.takeSpill()...)
 	}
 
 	return program, nil
@@ -90,6 +110,15 @@ func (p *Parser) ParseProgram() (*Program, error) {
 func (p *Parser) parseStatement() (Statement, error) {
 	switch p.current.Type {
 	case TOKEN_LET:
+		// LET x += 1, LET a[i] = 2: LET in front of an update is allowed and
+		// changes nothing. Only "LET name = value" declares.
+		if p.peekAt(1).Type == TOKEN_IDENTIFIER {
+			switch p.peekAt(2).Type {
+			case TOKEN_PLUS_EQ, TOKEN_MINUS_EQ, TOKEN_PLUS_PLUS, TOKEN_MINUS_MINUS, TOKEN_LBRACKET:
+				p.advance() // consume LET
+				return p.parseIdentifierStatement()
+			}
+		}
 		return p.parseLetStatement()
 	case TOKEN_IF:
 		return p.parseIfStatement()
@@ -258,62 +287,25 @@ func (p *Parser) parseIfStatement() (*IfStatement, error) {
 	}
 	stmt.Condition = cond
 
+	// A statement after THEN on the same line: possibly a single-line IF.
+	inline := p.current.Type == TOKEN_THEN && !isLineEnd(p.peekAt(1))
+
 	// THEN may be left out when the condition ends the line.
 	if err := p.consumeThen("IF"); err != nil {
 		return nil, err
 	}
 
+	if inline {
+		return p.parseInlineIf(stmt)
+	}
+
 	// Parse THEN block
-	stmt.ThenBlock, err = p.parseBlock(p.atIfBranchEnd)
+	stmt.ThenBlock, err = p.parseIfBlock(p.atIfBranchEnd, stmt)
 	if err != nil {
 		return nil, err
 	}
 
-	// Parse ELSEIF clauses
-	for p.current.Type == TOKEN_ELSEIF {
-		elseIfPos := Pos{Line: p.current.Line, Column: p.current.Column}
-		p.advance() // consume ELSEIF
-
-		elseIfCond, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-
-		if err := p.consumeThen("ELSEIF"); err != nil {
-			return nil, err
-		}
-
-		elseIfBlock, err := p.parseBlock(p.atIfBranchEnd)
-		if err != nil {
-			return nil, err
-		}
-
-		stmt.ElseIfClauses = append(stmt.ElseIfClauses, ElseIfClause{
-			Pos:       elseIfPos,
-			Condition: elseIfCond,
-			Block:     elseIfBlock,
-		})
-	}
-
-	// Parse ELSE block
-	if p.current.Type == TOKEN_ELSE {
-		p.advance() // consume ELSE
-		p.consumeNewline()
-
-		stmt.ElseBlock, err = p.parseBlock(p.atEndIf)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// Expect ENDIF
-	if !p.atEndIf() {
-		return nil, p.error("expected ENDIF")
-	}
-	p.consumeEnd()
-	p.consumeNewlineOrEOF()
-
-	return stmt, nil
+	return p.parseIfTail(stmt)
 }
 
 // parseForStatement parses: FOR var = start TO end ... NEXT var
@@ -396,6 +388,7 @@ func (p *Parser) parseForStatement() (Statement, error) {
 	}
 
 	p.consumeNewlineOrEOF()
+	stmt.height = blockHeight(stmt.Body)
 	return stmt, nil
 }
 
@@ -463,6 +456,7 @@ func (p *Parser) parseFunctionStatement() (*FunctionStatement, error) {
 	}
 	p.consumeEnd()
 	p.consumeNewlineOrEOF()
+	stmt.height = blockHeight(stmt.Body)
 
 	return stmt, nil
 }
@@ -527,11 +521,22 @@ func (p *Parser) parsePrintStatement() (*PrintStatement, error) {
 
 // parseBlock parses statements until atEnd reports a block terminator
 func (p *Parser) parseBlock(atEnd func() bool) ([]Statement, error) {
+	return p.parseIfBlock(atEnd, nil)
+}
+
+// parseIfBlock is parseBlock for a branch of the IF statement owner (nil for
+// any other block).
+func (p *Parser) parseIfBlock(atEnd func() bool, owner *IfStatement) ([]Statement, error) {
 	var statements []Statement
 
 	p.depth++
 	p.blockDepth++
-	defer func() { p.depth--; p.blockDepth-- }()
+	p.blockEnds = append(p.blockEnds, atEnd)
+	defer func() {
+		p.depth--
+		p.blockDepth--
+		p.blockEnds = p.blockEnds[:len(p.blockEnds)-1]
+	}()
 	if p.depth > maxParseDepth {
 		return nil, p.error("blocks are nested too deeply")
 	}
@@ -542,7 +547,26 @@ func (p *Parser) parseBlock(atEnd func() bool) ([]Statement, error) {
 			break
 		}
 
+		// An open single-line IF in this block is nearer than the block's
+		// owner, so an ENDIF, ELSE or ELSEIF is offered to it first.
+		if p.atIfBranchEnd() {
+			promoted, err := p.promote(&statements)
+			if err != nil {
+				return nil, err
+			}
+			if promoted {
+				continue
+			}
+		}
+
 		if atEnd() {
+			return statements, nil
+		}
+
+		// The terminator of an enclosing block where this IF still has no
+		// ENDIF was always an error. Stop so the IF can take one back from
+		// a single-line IF inside it.
+		if owner != nil && p.atOuterEnd() && releasableIn(statements, owner.hasElse) >= 0 {
 			return statements, nil
 		}
 
@@ -553,6 +577,7 @@ func (p *Parser) parseBlock(atEnd func() bool) ([]Statement, error) {
 		if stmt != nil {
 			statements = append(statements, stmt)
 		}
+		statements = append(statements, p.takeSpill()...)
 	}
 
 	return statements, nil
@@ -600,6 +625,13 @@ func (p *Parser) parsePrecedence(minPrec precedence) (Expression, error) {
 			op = TOKEN_EQ // == is another spelling of the equality test
 		}
 		p.advance()
+
+		// AND THEN and OR ELSE are accepted as longer spellings of AND and
+		// OR. THEN and ELSE are reserved words that could never follow AND
+		// or OR before, so no existing script reads differently.
+		if (op == TOKEN_AND && p.current.Type == TOKEN_THEN) || (op == TOKEN_OR && p.current.Type == TOKEN_ELSE) {
+			p.advance()
+		}
 
 		right, err := p.parsePrecedence(prec + 1)
 		if err != nil {

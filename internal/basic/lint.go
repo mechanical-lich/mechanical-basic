@@ -1,6 +1,9 @@
 package basic
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // Warning describes code that is valid but probably not what its author meant.
 type Warning struct {
@@ -17,23 +20,24 @@ func (w Warning) String() string {
 // error is returned as the error; warnings are only produced for code that
 // parses.
 //
-// It currently checks for one thing: a LET (or DIM) inside a FOR loop that
-// re-declares a variable from the surrounding code. A FOR body has its own
-// scope, so that LET creates a second variable which vanishes when the loop
-// ends, and the outer variable keeps its old value. Nothing fails at runtime,
-// which makes the mistake hard to find.
+// The first check, here, is a LET (or DIM) inside a FOR loop that re-declares
+// a variable from the surrounding code. A FOR body has its own scope, so that
+// LET creates a second variable which vanishes when the loop ends, and the
+// outer variable keeps its old value. Nothing fails at runtime, which makes
+// the mistake hard to find. The other checks are in lint_checks.go.
 func (i *Interpreter) Lint(code string) ([]Warning, error) {
 	cp, err := i.getOrParseProgram(code)
 	if err != nil {
 		return nil, err
 	}
 
-	l := &linter{}
+	l := &linter{interp: i, userFuncs: cp.userFuncs}
 	// Top-level code and each function start with a scope of their own.
 	// Functions do not see each other's locals, and shadowing a global from
 	// inside a function is a documented, deliberate feature, so globals are
 	// not carried into function bodies.
 	l.block(cp.topLevel, &lintScope{names: map[string]int{}})
+	everything := [][]Statement{cp.topLevel}
 	for _, stmt := range cp.program.Statements {
 		if fn, ok := stmt.(*FunctionStatement); ok {
 			scope := &lintScope{names: map[string]int{}}
@@ -41,8 +45,25 @@ func (i *Interpreter) Lint(code string) ([]Warning, error) {
 				scope.names[param] = fn.Line
 			}
 			l.block(fn.Body, scope)
+			everything = append(everything, fn.Body)
 		}
 	}
+
+	// A function can assign a global, so the top level is checked against
+	// every assignment in the script; a function only against its own.
+	l.checkUnit(cp.topLevel, everything, nil)
+	for _, stmt := range cp.program.Statements {
+		if fn, ok := stmt.(*FunctionStatement); ok {
+			l.checkUnit(fn.Body, [][]Statement{fn.Body}, fn.Params)
+		}
+	}
+
+	sort.SliceStable(l.warnings, func(a, b int) bool {
+		if l.warnings[a].Line != l.warnings[b].Line {
+			return l.warnings[a].Line < l.warnings[b].Line
+		}
+		return l.warnings[a].Column < l.warnings[b].Column
+	})
 	return l.warnings, nil
 }
 
@@ -74,7 +95,9 @@ func (s *lintScope) visible(name string) bool {
 }
 
 type linter struct {
-	warnings []Warning
+	warnings  []Warning
+	interp    *Interpreter
+	userFuncs map[string]*FunctionStatement
 }
 
 func (l *linter) block(stmts []Statement, scope *lintScope) {

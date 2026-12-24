@@ -16,6 +16,11 @@ type LimitError = basic.LimitError
 // Warning is a likely mistake found by Lint, with its position in the source.
 type Warning = basic.Warning
 
+// RuntimeError is a failure while a script runs. Its Line and Column say
+// where; errors.As finds it, and errors.Is / errors.As still reach an error a
+// host function returned underneath it.
+type RuntimeError = basic.RuntimeError
+
 // ScriptError is an error a script raised itself with error("...").
 type ScriptError = basic.ScriptError
 
@@ -135,9 +140,15 @@ func (mb *MechBasic) CallContext(ctx context.Context, funcName string, args ...a
 }
 
 // Lint checks code for likely mistakes without running it. A syntax error is
-// returned as the error. The one check so far is a LET or DIM inside a FOR
-// loop that re-declares a variable from the surrounding code: the loop gets
-// its own copy, and the outer variable is silently left unchanged.
+// returned as the error. Every warning is about code that runs without an
+// error and quietly does the wrong thing:
+//
+//   - a LET or DIM inside a FOR loop that re-declares a variable from the
+//     surrounding code (the loop gets its own copy);
+//   - a built-in such as push or sort called as a statement, which throws
+//     its result away;
+//   - a / whose two sides are certain to be whole numbers, which truncates;
+//   - an IF with a statement after THEN that also runs on to a later ENDIF.
 func (mb *MechBasic) Lint(code string) ([]Warning, error) {
 	return mb.interpreter.Lint(code)
 }

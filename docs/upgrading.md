@@ -1,0 +1,60 @@
+---
+layout: default
+title: Upgrading
+nav_order: 6
+---
+
+# Upgrading
+
+## From v1.3.1 or earlier
+
+### Required: check the right side of every `and` / `or`
+
+`and` and `or` now short-circuit. The right side is no longer evaluated when
+the left side already decides the result (`false and ...`, `true or ...`).
+Before, both sides always ran.
+
+Nothing changes for a right side that only computes a value. A script changes
+behaviour, with no error, when the right side **does** something:
+
+- draws from a random source, such as `rnd()` or a host function over a seeded generator;
+- calls a host function that changes state: moves something, spends something, logs, counts;
+- calls a script function that assigns a global.
+
+```basic
+if is_wall(x, y) and rnd_int(100) < pct then   ' before: one draw per tile
+                                               ' now: one draw per wall tile
+```
+
+With a seeded generator that shifts every later draw, so the same seed gives
+different results.
+
+**What to do before updating.** Search your scripts for `and` and `or` with a
+function call on the right. Where the call has to happen every time, move it
+onto its own line first:
+
+```basic
+roll = rnd_int(100)
+if is_wall(x, y) and roll < pct then
+```
+
+That form behaves the same before and after the update, so scripts can be
+changed first and the library updated afterwards.
+
+The other direction needs no action: a right side that used to fail when the
+left side was false (`len(a) > i and a[i] = x`) now simply is not evaluated.
+
+### Worth knowing
+
+- **Error text.** Runtime errors that had no position now start with
+  `runtime error at line L, column C: `, followed by the old text. An error
+  returned by a host function comes back wrapped in a `RuntimeError`, so
+  compare with `errors.Is` / `errors.As` rather than `==`. What a `catch`
+  variable receives is unchanged.
+- **New built-in names.** `min`, `max`, `sum`, `avg`, `round`, `floor`,
+  `ceil`, `float`, `sort`, `sort_by`, `reverse`, `slice`. Host and script
+  functions with these names keep priority, and they still work as variable
+  names. The one difference: QBasic-style indexing `name(i)` of an array
+  variable with one of these names now calls the built-in. `name[i]` is
+  unaffected.
+- **`Lint` reports more.** See [Extended Language](extended-language.md).

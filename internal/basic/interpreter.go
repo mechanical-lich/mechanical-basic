@@ -150,7 +150,7 @@ func (i *Interpreter) Load(code string) error {
 
 		for _, stmt := range cp.topLevel {
 			if err := i.executeStatement(stmt); err != nil {
-				return fmt.Errorf("error in top-level code: %w", err)
+				return fmt.Errorf("error in top-level code: %w", i.locate(stmt, err))
 			}
 		}
 	}
@@ -256,7 +256,7 @@ func (i *Interpreter) executeProgram(cp *cachedProgram) error {
 
 	for _, stmt := range cp.topLevel {
 		if err := i.executeStatement(stmt); err != nil {
-			return err
+			return i.locate(stmt, err)
 		}
 		if i.returnFlag {
 			break
@@ -412,7 +412,7 @@ func (i *Interpreter) executeIfStatement(stmt *IfStatement) error {
 	for _, elseIf := range stmt.ElseIfClauses {
 		cond, err := i.evaluateExpression(elseIf.Condition)
 		if err != nil {
-			return err
+			return i.locate(elseIf.Condition, err)
 		}
 		if i.isTruthy(cond) {
 			return i.executeBlock(elseIf.Block)
@@ -540,7 +540,7 @@ func (i *Interpreter) executePrintStatement(stmt *PrintStatement) error {
 func (i *Interpreter) executeBlock(statements []Statement) error {
 	for _, stmt := range statements {
 		if err := i.executeStatement(stmt); err != nil {
-			return err
+			return i.locate(stmt, err)
 		}
 		if i.breakFlag || i.returnFlag || i.continueFlag {
 			break
@@ -590,6 +590,19 @@ func (i *Interpreter) evaluateBinaryExpr(expr *BinaryExpr) (interface{}, error) 
 		return nil, err
 	}
 
+	// AND and OR short-circuit: the right side is only evaluated when the
+	// left side has not already settled the answer.
+	if expr.Operator == TOKEN_AND || expr.Operator == TOKEN_OR {
+		if i.isTruthy(left) == (expr.Operator == TOKEN_OR) {
+			return expr.Operator == TOKEN_OR, nil
+		}
+		right, err := i.evaluateExpression(expr.Right)
+		if err != nil {
+			return nil, err
+		}
+		return i.isTruthy(right), nil
+	}
+
 	right, err := i.evaluateExpression(expr.Right)
 	if err != nil {
 		return nil, err
@@ -623,12 +636,6 @@ func (i *Interpreter) evaluateBinaryExpr(expr *BinaryExpr) (interface{}, error) 
 		return i.compareValues(left, right) <= 0, nil
 	case TOKEN_GTE:
 		return i.compareValues(left, right) >= 0, nil
-
-	// Logical
-	case TOKEN_AND:
-		return i.isTruthy(left) && i.isTruthy(right), nil
-	case TOKEN_OR:
-		return i.isTruthy(left) || i.isTruthy(right), nil
 
 	default:
 		return nil, i.runtimeError(expr, "unknown binary operator: %s", expr.Operator)
@@ -997,8 +1004,7 @@ func (i *Interpreter) setVariable(name string, value interface{}) {
 
 func (i *Interpreter) runtimeError(node Node, format string, args ...interface{}) error {
 	line, col := node.Position()
-	msg := fmt.Sprintf(format, args...)
-	return fmt.Errorf("runtime error at line %d, column %d: %s", line, col, msg)
+	return &RuntimeError{Line: line, Column: col, msg: fmt.Sprintf(format, args...)}
 }
 
 // -----------------------------------------------------------------------------

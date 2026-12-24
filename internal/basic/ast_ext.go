@@ -6,6 +6,7 @@ package basic
 // WhileStatement represents: WHILE cond ... WEND
 type WhileStatement struct {
 	Pos
+	height    int
 	Condition Expression
 	Body      []Statement
 }
@@ -16,6 +17,7 @@ func (s *WhileStatement) statement() {}
 // DoLoopStatement represents: DO [WHILE|UNTIL cond] ... LOOP [WHILE|UNTIL cond]
 type DoLoopStatement struct {
 	Pos
+	height        int
 	PreCondition  Expression // nil if no test at the top
 	PreUntil      bool       // true when the top test is UNTIL
 	PostCondition Expression // nil if no test at the bottom
@@ -30,6 +32,7 @@ func (s *DoLoopStatement) statement() {}
 // Arrays yield their elements, maps yield their keys in sorted order.
 type ForEachStatement struct {
 	Pos
+	height     int
 	Variable   string
 	Collection Expression
 	Body       []Statement
@@ -49,6 +52,7 @@ func (s *ContinueStatement) statement() {}
 // TryStatement represents: TRY ... CATCH [name] ... END TRY
 type TryStatement struct {
 	Pos
+	height    int
 	Body      []Statement
 	ErrVar    string // empty when the CATCH has no variable
 	CatchBody []Statement

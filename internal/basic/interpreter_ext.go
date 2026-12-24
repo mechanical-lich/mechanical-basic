@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 // MaxCallDepth is the default limit on nested script function calls. Without
@@ -30,6 +31,43 @@ type LimitError struct {
 
 func (e *LimitError) Error() string { return e.msg }
 func (e *LimitError) Unwrap() error { return e.cause }
+
+// RuntimeError is a failure while a script runs, with the position of the
+// statement or expression that failed. Use errors.As to read the position.
+type RuntimeError struct {
+	Line   int
+	Column int
+
+	msg   string // the failure, when the interpreter raised it itself
+	cause error  // the failure, when it came from a function or an operator
+}
+
+func (e *RuntimeError) Error() string {
+	return fmt.Sprintf("runtime error at line %d, column %d: %s", e.Line, e.Column, e.Message())
+}
+
+// Message is the failure without its position.
+func (e *RuntimeError) Message() string {
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.msg
+}
+
+func (e *RuntimeError) Unwrap() error { return e.cause }
+
+// locate gives err the position of node, unless it already carries one. It is
+// only reached once something has failed, so it costs nothing on the normal
+// path. Limit errors are left alone: they are the host's own, not the script's.
+func (i *Interpreter) locate(node Node, err error) error {
+	var located *RuntimeError
+	var limit *LimitError
+	if errors.As(err, &located) || errors.As(err, &limit) {
+		return err
+	}
+	line, col := node.Position()
+	return &RuntimeError{Line: line, Column: col, cause: err}
+}
 
 // ScriptError is an error raised deliberately by a script through error("...").
 type ScriptError struct {
@@ -273,7 +311,17 @@ func errorMessage(err error) string {
 	if errors.As(err, &scriptErr) {
 		return scriptErr.Message
 	}
-	return err.Error()
+	return plainMessage(err)
+}
+
+// plainMessage renders err without any position that locate added around it,
+// which is the text a CATCH variable has always received.
+func plainMessage(err error) string {
+	var located *RuntimeError
+	if !errors.As(err, &located) || located.cause == nil {
+		return err.Error()
+	}
+	return strings.Replace(err.Error(), located.Error(), plainMessage(located.cause), 1)
 }
 
 // -----------------------------------------------------------------------------
@@ -321,7 +369,7 @@ func (i *Interpreter) executeImportStatement(stmt *ImportStatement) error {
 
 	for _, s := range cp.topLevel {
 		if err := i.executeStatement(s); err != nil {
-			return fmt.Errorf("in import %q: %w", stmt.Name, err)
+			return fmt.Errorf("in import %q: %w", stmt.Name, i.locate(s, err))
 		}
 	}
 	return nil

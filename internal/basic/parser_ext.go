@@ -225,6 +225,7 @@ func (p *Parser) parseWhileStatement(pos Pos) (*WhileStatement, error) {
 	}
 	p.consumeEnd()
 	p.consumeNewlineOrEOF()
+	stmt.height = blockHeight(stmt.Body)
 	return stmt, nil
 }
 
@@ -262,6 +263,7 @@ func (p *Parser) parseDoLoopStatement(pos Pos) (*DoLoopStatement, error) {
 		}
 	}
 	p.consumeNewlineOrEOF()
+	stmt.height = blockHeight(stmt.Body)
 	return stmt, nil
 }
 
@@ -302,6 +304,7 @@ func (p *Parser) parseForEach(pos Pos) (*ForEachStatement, error) {
 	}
 
 	p.consumeNewlineOrEOF()
+	stmt.height = blockHeight(stmt.Body)
 	return stmt, nil
 }
 
@@ -336,6 +339,7 @@ func (p *Parser) parseTryStatement(pos Pos) (*TryStatement, error) {
 	}
 	p.consumeEnd()
 	p.consumeNewlineOrEOF()
+	stmt.height = blockHeight(stmt.Body, stmt.CatchBody)
 	return stmt, nil
 }
 

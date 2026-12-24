@@ -6,7 +6,7 @@ nav_order: 5
 
 # Extended Language
 
-These features were added on top of the original language. Every script that
+These features were added on top of the original language. With one exception, listed in [Upgrading](upgrading.md), every script that
 ran before still runs the same way: the new keywords are *contextual*, so
 names like `while`, `end`, `step` or `mod` keep working as variables and
 functions, and the new built-in functions give way to any host or script
@@ -48,14 +48,92 @@ leave the loop, the same as `break`. All loops count toward the iteration limit.
 | `a = b` (comparison) | `a == b` |
 | `if cond then` | `if cond` with `then` left off, when the condition ends the line |
 | `for each x in list` | `for x in list` |
+| `if cond then` ... `endif` | `if cond then statement` on one line, with no `endif` (see below) |
+| `x += 1`, `a[i] = 2` | `let x += 1`, `let a[i] = 2` (`let` in front of an update changes nothing) |
 | | `a mod b`, `a ^ b` |
 | | names ending in `$`, such as `name$` and `mid$(...)` |
 
 `^` binds tighter than unary minus and is right-associative: `-2 ^ 2` is `-4`.
 
-Not supported: single-line `IF cond THEN statement` without `ENDIF`,
-`SUB`, `SELECT CASE`, `DIM x AS type`, and returning a value by assigning to
-the function's name.
+Not supported: `SUB`, `SELECT CASE`, `DIM x AS type`, and returning a value
+by assigning to the function's name.
+
+## Single-line IF
+
+```basic
+if n < 0 then return
+if x > max then max = x
+if ok then print "yes" else print "no"
+for each row in rows
+    if row["skip"] then continue
+    total += row["amount"]
+next
+```
+
+An `IF` with a statement after `THEN` and no `ENDIF` covers only its own line.
+`ELSEIF` and `ELSE` may follow on that line.
+
+A statement after `THEN` has always been allowed as the first line of an
+ordinary block, and that still works exactly as it did:
+
+```basic
+if x > 0 then y = 1      ' a block: it has an ENDIF
+    z = 2                ' so this line is part of it
+endif
+```
+
+The rule that decides between the two: **an `ENDIF` (or an `ELSE` / `ELSEIF`
+on a later line) belongs to the nearest `IF` that is still open, as it always
+has; an `IF` with a statement after `THEN` that never gets one is a
+single-line `IF`.** A block `IF`, whose `THEN` ends its line, must have an
+`ENDIF`, so a single-line `IF` inside it never takes the block's `ENDIF`:
+
+```basic
+if a then
+    if b then x = 1      ' single line
+    y = 2                ' runs whenever a is true
+endif                    ' closes "if a"
+```
+
+Scripts written before this was added are unaffected, because in them every
+`IF` has its own `ENDIF`. The one thing to avoid in new code is a stray
+`ENDIF` under a single-line `IF`: it turns the lines in between into that
+`IF`'s block. `Lint` warns about an `IF` that has both a statement after
+`THEN` and an `ENDIF` on a later line.
+
+## AND and OR stop early
+
+`and` and `or` short-circuit: the right side is only evaluated when the left
+side has not already settled the answer. That makes guards work:
+
+```basic
+if len(row) > col and row[col] = "x" then    ' row[col] is not read when the row is short
+if not has(m, "k") or m["k"] = 0 then        ' m["k"] is not read when the key is missing
+if d <> 0 and total / d > 1 then
+```
+
+The result is always `true` or `false`. `and then` and `or else` are accepted
+as longer spellings of the same operators.
+
+**This changed.** Before, both sides were always evaluated. A script that
+calls a function with a side effect on the right of `and` / `or` behaves
+differently now: see [Upgrading](upgrading.md).
+
+## Whole-number division
+
+Numbers keep their type, so dividing two whole numbers gives a whole number:
+`7 / 2` is `3`. To keep the fraction, make either side a decimal:
+
+```basic
+print 7 / 2              ' 3
+print 7 / 2.0            ' 3.5
+print float(total) / n   ' float() converts a whole number or numeric string
+print avg(values)        ' avg() always keeps the fraction
+print int(total / n)     ' says the whole-number result is intended
+```
+
+`Lint` warns when both sides of a `/` are certain to be whole numbers and the
+division is not wrapped in `int`, `floor`, `ceil` or `round`.
 
 ## Maps and array literals
 
@@ -89,6 +167,12 @@ error("something went wrong")  ' raise your own error
 functions and `error(...)` can all be caught. The host's safety limits
 (iteration limit, call depth, cancelled context) can not.
 
+An error that reaches the host says where it happened:
+`runtime error at line 12, column 5: division by zero`. That now includes
+errors returned by built-in and host functions, arithmetic errors and
+undefined variables, which used to carry no position. The text after the
+position is the same as before, and it is all a `catch` variable receives.
+
 ## Import
 
 ```basic
@@ -118,7 +202,16 @@ String positions start at 1 and count characters.
 | `contains(x, y)` | substring of a string, or value in an array |
 | `str(x)`, `val(s)` | to string; to number (0 if not numeric) |
 | `chr(n)`, `asc(s)` | character code conversions |
+| `float(x)` | number, or numeric string, as a decimal number |
+| `min(a, b, ...)`, `max(a, b, ...)` | smallest / largest; also `min(array)`, `max(array)` |
+| `sum(array)`, `avg(array)` | total; mean (always keeps its fraction). Also take separate arguments |
+| `round(x [, digits])` | nearest whole number, halves away from zero; or to `digits` decimals |
+| `floor(x)`, `ceil(x)` | round down / up to a whole number |
 | `push(array, value, ...)` | new array with values appended |
+| `sort(array [, true])` | sorted copy of numbers and strings; `true` for descending |
+| `sort_by(array, key [, true])` | copy of an array of maps (or arrays) ordered by one key (or index) |
+| `reverse(x)` | reversed copy of an array, or a reversed string |
+| `slice(array, start [, end])` | part of an array; positions count from 0, `end` is not included, negatives count from the end |
 | `keys(m)`, `values(m)` | arrays, ordered by sorted key |
 | `has(c, key)`, `get(c, key [, default])` | safe lookups in a map or array |
 | `remove(m, key)` | delete a key in place |
@@ -126,6 +219,10 @@ String positions start at 1 and count characters.
 | `json_parse(s)` | JSON text to maps, arrays, numbers, strings, booleans, null |
 | `json_stringify(x [, true])` | value to JSON text, optionally indented |
 | `error(message)` | raise an error |
+
+`round`, `floor` and `ceil` return whole numbers that work as array indices
+and loop bounds. Like `push`, the functions `sort`, `sort_by`, `reverse` and
+`slice` return a new array and leave their argument alone.
 
 The string functions also answer to their `$` names: `mid$`, `left$`,
 `right$`, `ucase$`, `lcase$`, `trim$`, `ltrim$`, `rtrim$`, `str$`, `chr$`.
@@ -150,13 +247,32 @@ var limit *basic.LimitError
 if errors.As(err, &limit) {
     // stopped by a limit or by the context, not by a bug in the script
 }
+
+var failure *basic.RuntimeError
+if errors.As(err, &failure) {
+    // failure.Line, failure.Column, failure.Message()
+}
 ```
 
-`Lint(code)` reports likely mistakes without running the script. It currently
-flags a `LET` or `DIM` inside a `FOR` loop that re-declares a variable from the
-surrounding code. A `FOR` body has its own scope, so that `LET` makes a second
-variable and the outer one is silently left unchanged; write `x = ...` without
-`LET` to change it. (`WHILE`, `DO` and `IF` bodies share the surrounding scope.)
+An error returned by a host function comes back wrapped in a `RuntimeError`
+that adds the line. Use `errors.Is` / `errors.As` to reach the original; it is
+no longer `==` to the error `Run` or `Call` returns.
+
+`Lint(code)` reports likely mistakes without running the script. Everything
+it flags is valid code that runs without an error and quietly does the wrong
+thing:
+
+| Warning | Example | Why |
+|---|---|---|
+| `LET` or `DIM` in a `FOR` loop re-declares an outer variable | `let total = total + x` inside the loop | A `FOR` body has its own scope, so the outer variable is left unchanged. Assign without `LET`. (`WHILE`, `DO` and `IF` bodies share the surrounding scope.) |
+| Result of a built-in thrown away | `push(arr, x)` on its own line | `push`, `sort`, `replace`, `trim` and the rest return a new value and change nothing. Write `arr = push(arr, x)`. |
+| Whole-number division | `done * 100 / total` with two counters | The result is truncated. See *Whole-number division* above. |
+| `IF` with a statement after `THEN` and a later `ENDIF` | `if x then y = 1` ... `endif` | Valid, but if the first line was meant as a single-line `IF` the `ENDIF` pulls every line in between into it. |
+
+The checks only apply to the built-in functions themselves: a host or script
+function named `push` is not second-guessed. Warnings are advice, not errors;
+the division and `IF` warnings in particular also fire on code that means
+exactly what it says.
 
 Host functions can pass and return `map[string]any` and `[]any` values, which
 scripts can index directly. `Validate(code)` checks syntax without running.
