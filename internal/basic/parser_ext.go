@@ -426,3 +426,18 @@ func (p *Parser) parseMapLiteral(pos Pos) (Expression, error) {
 	p.advance() // consume }
 	return lit, nil
 }
+
+// consumeThen consumes the THEN after an IF or ELSEIF condition. THEN is
+// optional when the condition is the last thing on its line.
+func (p *Parser) consumeThen(keyword string) error {
+	if p.current.Type == TOKEN_THEN {
+		p.advance()
+		p.consumeNewline()
+		return nil
+	}
+	if p.current.Type == TOKEN_NEWLINE {
+		p.advance()
+		return nil
+	}
+	return p.error("expected THEN after %s condition", keyword)
+}

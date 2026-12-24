@@ -68,6 +68,7 @@ const (
 	TOKEN_RBRACE    // }
 	TOKEN_SEMICOLON // ;
 	TOKEN_MOD       // MOD (contextual: produced by the parser, never the tokenizer)
+	TOKEN_EQ_EQ     // == (equality only; the parser turns it into TOKEN_EQ)
 )
 
 // Token represents a lexical token with its type, value, and position
@@ -133,6 +134,7 @@ func (t TokenType) String() string {
 		TOKEN_RBRACE:      "RBRACE",
 		TOKEN_SEMICOLON:   "SEMICOLON",
 		TOKEN_MOD:         "MOD",
+		TOKEN_EQ_EQ:       "EQ_EQ",
 	}
 	if name, ok := names[t]; ok {
 		return name

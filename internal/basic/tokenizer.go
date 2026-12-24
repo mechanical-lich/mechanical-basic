@@ -142,6 +142,9 @@ func (t *Tokenizer) NextToken() (Token, error) {
 		}
 		return t.makeToken(TOKEN_MINUS, "-"), nil
 	case '=':
+		if t.match('=') {
+			return t.makeToken(TOKEN_EQ_EQ, "=="), nil
+		}
 		return t.makeToken(TOKEN_EQ, "="), nil
 	case '<':
 		if t.match('=') {

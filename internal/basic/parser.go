@@ -258,12 +258,10 @@ func (p *Parser) parseIfStatement() (*IfStatement, error) {
 	}
 	stmt.Condition = cond
 
-	// Expect THEN
-	if p.current.Type != TOKEN_THEN {
-		return nil, p.error("expected THEN after IF condition")
+	// THEN may be left out when the condition ends the line.
+	if err := p.consumeThen("IF"); err != nil {
+		return nil, err
 	}
-	p.advance()
-	p.consumeNewline()
 
 	// Parse THEN block
 	stmt.ThenBlock, err = p.parseBlock(p.atIfBranchEnd)
@@ -281,11 +279,9 @@ func (p *Parser) parseIfStatement() (*IfStatement, error) {
 			return nil, err
 		}
 
-		if p.current.Type != TOKEN_THEN {
-			return nil, p.error("expected THEN after ELSEIF condition")
+		if err := p.consumeThen("ELSEIF"); err != nil {
+			return nil, err
 		}
-		p.advance()
-		p.consumeNewline()
 
 		elseIfBlock, err := p.parseBlock(p.atIfBranchEnd)
 		if err != nil {
@@ -591,8 +587,11 @@ func (p *Parser) parsePrecedence(minPrec precedence) (Expression, error) {
 		}
 
 		op := p.current.Type
-		if op == TOKEN_IDENTIFIER {
+		switch op {
+		case TOKEN_IDENTIFIER:
 			op = TOKEN_MOD // the only infix word operator
+		case TOKEN_EQ_EQ:
+			op = TOKEN_EQ // == is another spelling of the equality test
 		}
 		p.advance()
 
@@ -619,7 +618,7 @@ func (p *Parser) getInfixPrecedence() precedence {
 		return precOr
 	case TOKEN_AND:
 		return precAnd
-	case TOKEN_EQ, TOKEN_NEQ:
+	case TOKEN_EQ, TOKEN_NEQ, TOKEN_EQ_EQ:
 		return precEquality
 	case TOKEN_LT, TOKEN_GT, TOKEN_LTE, TOKEN_GTE:
 		return precComparison

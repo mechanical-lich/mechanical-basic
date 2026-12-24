@@ -477,3 +477,29 @@ func TestImportNeedsResolverAndTopLevel(t *testing.T) {
 func TestNonASCIIStringLiteralsSurvive(t *testing.T) {
 	expect(t, `print "héllo → 世界"`, "héllo → 世界")
 }
+
+func TestDoubleEqualsAndOptionalThen(t *testing.T) {
+	expect(t, `
+let a = "x"
+if a == "x"
+    print "eq"
+end if
+if a == "y"
+    print "no"
+elseif a == "x" and 1 == 1
+    print "elseif"
+else
+    print "no"
+endif
+print 2 == 2
+print a == "z"`, "eq", "elseif", true, false)
+
+	// == is a comparison only; it must not become an assignment.
+	if err := NewMechanicalBasic().Validate("let x = 1\nx == 5"); err == nil {
+		t.Error("x == 5 as a statement should still be a syntax error")
+	}
+	// A condition followed by something other than THEN or a line break is still an error.
+	if err := NewMechanicalBasic().Validate("if 1 = 1 print 2\nendif"); err == nil {
+		t.Error("IF without THEN on the same line as a statement should be an error")
+	}
+}

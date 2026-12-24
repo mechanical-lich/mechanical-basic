@@ -45,6 +45,8 @@ leave the loop, the same as `break`. All loops count toward the iteration limit.
 | `return` (no value) | `exit function` |
 | `a[i]` | `a(i)` for reading and assigning array or map elements |
 | `print x` | `print a, b; c` (comma adds a space, semicolon does not), bare `print` |
+| `a = b` (comparison) | `a == b` |
+| `if cond then` | `if cond` with `then` left off, when the condition ends the line |
 | | `a mod b`, `a ^ b` |
 | | names ending in `$`, such as `name$` and `mid$(...)` |
 
