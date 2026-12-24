@@ -115,6 +115,8 @@ func (t *Tokenizer) NextToken() (Token, error) {
 		return t.makeToken(TOKEN_COLON, ":"), nil
 	case '^':
 		return t.makeToken(TOKEN_CARET, "^"), nil
+	case '&':
+		return t.makeToken(TOKEN_AMP, "&"), nil
 	case '{':
 		return t.makeToken(TOKEN_LBRACE, "{"), nil
 	case '}':

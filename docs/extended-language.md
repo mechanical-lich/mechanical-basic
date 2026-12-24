@@ -46,6 +46,7 @@ leave the loop, the same as `break`. All loops count toward the iteration limit.
 | `a[i]` | `a(i)` for reading and assigning array or map elements |
 | `print x` | `print a, b; c` (comma adds a space, semicolon does not), bare `print` |
 | `a = b` (comparison) | `a == b` |
+| `"a" + b` (joining text) | `"a" & b`. `&` always produces text, even from two numbers, and binds more loosely than `+` and `-`: `"total: " & a + b` adds first. |
 | `if cond then` | `if cond` with `then` left off, when the condition ends the line |
 | `for each x in list` | `for x in list` |
 | `if cond then` ... `endif` | `if cond then statement` on one line, with no `endif` (see below) |

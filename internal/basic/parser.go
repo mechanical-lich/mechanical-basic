@@ -595,6 +595,7 @@ const (
 	precAnd                   // AND
 	precEquality              // = <> !=
 	precComparison            // < > <= >=
+	precConcat                // &
 	precTerm                  // + -
 	precFactor                // * /
 	precUnary                 // NOT -
@@ -660,6 +661,8 @@ func (p *Parser) getInfixPrecedence() precedence {
 		return precEquality
 	case TOKEN_LT, TOKEN_GT, TOKEN_LTE, TOKEN_GTE:
 		return precComparison
+	case TOKEN_AMP:
+		return precConcat
 	case TOKEN_PLUS, TOKEN_MINUS:
 		return precTerm
 	case TOKEN_STAR, TOKEN_SLASH:

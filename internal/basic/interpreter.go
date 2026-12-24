@@ -612,6 +612,11 @@ func (i *Interpreter) evaluateBinaryExpr(expr *BinaryExpr) (interface{}, error) 
 	// Arithmetic
 	case TOKEN_PLUS:
 		return i.addValues(left, right)
+	case TOKEN_AMP:
+		// & always joins as text, whatever the operand types, so "n = " & 5
+		// and 1 & 2 both give strings. It binds more loosely than + and -,
+		// as in other BASICs: "total: " & a + b adds first.
+		return i.toString(left) + i.toString(right), nil
 	case TOKEN_MINUS:
 		return i.subtractValues(left, right)
 	case TOKEN_STAR:

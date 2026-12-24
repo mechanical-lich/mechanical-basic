@@ -597,3 +597,24 @@ func TestContinueBeforeBlockEndOnSameLine(t *testing.T) {
 	// continue is still usable as a name.
 	expect(t, "let continue = 5\nprint continue", 5)
 }
+
+func TestAmpersandJoinsText(t *testing.T) {
+	expect(t, `
+let name = "igor"
+let n = 3
+print "hi " & name
+print name & " (" & n & ")"
+print 1 & 2
+print "total: " & n + 4
+print "a" & 1.5 & true
+let s = "x"
+s = s & "y" & "z"
+print s
+print len("ab" & "cd")
+print "a" & "b" = "ab"
+if "a" & "b" = "ab" and 2 > 1 then print "yes"`,
+		"hi igor", "igor (3)", "12", "total: 7", "a1.5true", "xyz", 4, true, "yes")
+
+	// The older + spelling is unchanged, including number addition.
+	expect(t, `print "a" + 1`+"\nprint 1 + 2", "a1", 3)
+}
