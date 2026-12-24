@@ -126,6 +126,11 @@ func (t *Tokenizer) NextToken() (Token, error) {
 	case '*':
 		return t.makeToken(TOKEN_STAR, "*"), nil
 	case '/':
+		// Two slashes start a comment, as in C-family languages. They were
+		// never valid together before, so no existing script changes meaning.
+		if t.match('/') {
+			return t.scanComment(), nil
+		}
 		return t.makeToken(TOKEN_SLASH, "/"), nil
 	case '+':
 		if t.match('+') {

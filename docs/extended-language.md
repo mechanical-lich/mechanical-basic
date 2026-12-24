@@ -39,7 +39,7 @@ leave the loop, the same as `break`. All loops count toward the iteration limit.
 
 | Original | Also accepted |
 |---|---|
-| `# comment` | `' comment` |
+| `# comment` | `' comment`, `// comment` |
 | `endif` | `end if` |
 | `endfunction` | `end function` |
 | `return` (no value) | `exit function` |

@@ -618,3 +618,14 @@ if "a" & "b" = "ab" and 2 > 1 then print "yes"`,
 	// The older + spelling is unchanged, including number addition.
 	expect(t, `print "a" + 1`+"\nprint 1 + 2", "a1", 3)
 }
+
+func TestDoubleSlashComments(t *testing.T) {
+	expect(t, `
+// a comment on its own line
+let x = 10 // a comment after code. With a full stop? And a question mark.
+    // indented, with "quotes" and 'apostrophes'
+let y = x / 2 // division still works
+print y
+print "http://example.org//path" // slashes inside a string are text
+print 9 / 3 / 1`, 5, "http://example.org//path", 3)
+}
