@@ -503,3 +503,97 @@ print a == "z"`, "eq", "elseif", true, false)
 		t.Error("IF without THEN on the same line as a statement should be an error")
 	}
 }
+
+func lintLines(t *testing.T, code string) []int {
+	t.Helper()
+	warnings, err := NewMechanicalBasic().Lint(code)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	lines := []int{}
+	for _, w := range warnings {
+		lines = append(lines, w.Line)
+	}
+	return lines
+}
+
+func TestLintFlagsShadowingLetInForLoops(t *testing.T) {
+	code := `function run(args)
+    let col = -1
+    let total = 0
+    for i = 0 to 3
+        if i = 2 then
+            let col = i
+        endif
+        let tmp = i
+        let tmp = tmp + 1
+        total += tmp
+    next
+    for each x in [1, 2]
+        dim total(3)
+        for j = 0 to 1
+            let x = j
+        next
+    next
+    return col
+endfunction`
+	if got := lintLines(t, code); !reflect.DeepEqual(got, []int{6, 13, 15}) {
+		t.Errorf("warnings on lines %v, want [6 13 15]", got)
+	}
+
+	warnings, _ := NewMechanicalBasic().Lint(code)
+	msg := warnings[0].String()
+	for _, want := range []string{"line 6, column 13", "LET col", "declared on line 2", "assign without LET"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("warning %q does not mention %q", msg, want)
+		}
+	}
+}
+
+func TestLintTopLevelAndImplicitDeclarations(t *testing.T) {
+	// Top-level code is checked too, and a plain assignment declares a name.
+	if got := lintLines(t, "found = 0\nfor i = 1 to 2\n let found = i\nnext"); !reflect.DeepEqual(got, []int{3}) {
+		t.Errorf("warnings on lines %v, want [3]", got)
+	}
+}
+
+func TestLintStaysQuietOnCorrectCode(t *testing.T) {
+	quiet := []string{
+		// Plain assignment in the loop is the right way.
+		"let col = -1\nfor i = 0 to 3\n col = i\nnext",
+		// A loop-local variable with no outer namesake.
+		"for i = 0 to 3\n let tmp = i\nnext\nfor i = 0 to 3\n let tmp = i\nnext",
+		// Declared after the loop, so nothing was shadowed.
+		"for i = 0 to 3\n let later = i\nnext\nlet later = 5",
+		// WHILE, DO and IF share the surrounding scope: LET there really does reassign.
+		"let n = 0\nwhile n < 3\n let n = n + 1\nwend\nif n = 3 then\n let n = 0\nendif",
+		// Shadowing a global from inside a function is deliberate and documented.
+		"let score = 1\nfunction f()\n let score = 2\n for i = 1 to 2\n score = i\n next\nendfunction",
+		// Another function's locals are unrelated.
+		"function a()\n let v = 1\nendfunction\nfunction b()\n for i = 1 to 2\n let v = i\n next\nendfunction",
+	}
+	for _, code := range quiet {
+		if got := lintLines(t, code); len(got) != 0 {
+			t.Errorf("unexpected warnings on lines %v for:\n%s", got, code)
+		}
+	}
+
+	if _, err := NewMechanicalBasic().Lint("if 1 andalso 2 then\nendif"); err == nil {
+		t.Error("Lint should return syntax errors")
+	}
+}
+
+func TestForInWithoutEach(t *testing.T) {
+	expect(t, `for x in ["a", "b"]`+"\n print x\nnext x", "a", "b")
+	expect(t, `let m = {"k": 1}`+"\nfor key in keys(m)\n print key\nnext", "k")
+	// "in" is still a legal counting-loop variable.
+	expect(t, "for in = 1 to 2\n print in\nnext in", 1, 2)
+}
+
+func TestContinueBeforeBlockEndOnSameLine(t *testing.T) {
+	expect(t, "for i = 1 to 3\n if i = 2 then continue endif\n print i\nnext", 1, 3)
+	expect(t, "for i = 1 to 3\n if i = 2 then continue end if\n print i\nnext", 1, 3)
+	expect(t, "let i = 0\nwhile i < 3\n i++\n if i = 2 then continue else print i endif\nwend", 1, 3)
+	// continue is still usable as a name.
+	expect(t, "let continue = 5\nprint continue", 5)
+}

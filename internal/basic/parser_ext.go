@@ -110,6 +110,21 @@ func (p *Parser) atEndTry() bool {
 	return p.curIs("end") && isWord(p.peekAt(1), "try")
 }
 
+// endsBlock reports whether tok begins a block terminator. It lets CONTINUE
+// be followed by one on the same line: IF done THEN CONTINUE ENDIF.
+func (p *Parser) endsBlock(tok Token) bool {
+	switch tok.Type {
+	case TOKEN_ENDIF, TOKEN_ELSE, TOKEN_ELSEIF, TOKEN_NEXT:
+		return true
+	case TOKEN_IDENTIFIER:
+		switch tok.Value {
+		case "end", "wend", "endwhile", "loop":
+			return true
+		}
+	}
+	return false
+}
+
 // consumeEnd consumes a block terminator in either its one-word form (ENDIF,
 // WEND) or its two-word form (END IF, END WHILE).
 func (p *Parser) consumeEnd() {
@@ -163,7 +178,7 @@ func (p *Parser) parseSoftStatement() (stmt Statement, ok bool, err error) {
 		}
 
 	case "continue":
-		if isLineEnd(next) {
+		if isLineEnd(next) || p.endsBlock(next) {
 			p.advance()
 			p.consumeNewlineOrEOF()
 			return &ContinueStatement{Pos: pos}, true, nil
@@ -250,10 +265,10 @@ func (p *Parser) parseDoLoopStatement(pos Pos) (*DoLoopStatement, error) {
 	return stmt, nil
 }
 
-// parseForEach parses the rest of: FOR EACH name IN collection ... NEXT [name]
+// parseForEach parses the rest of FOR [EACH] name IN collection ... NEXT [name],
+// starting at the variable name.
 func (p *Parser) parseForEach(pos Pos) (*ForEachStatement, error) {
 	stmt := &ForEachStatement{Pos: pos}
-	p.advance() // consume EACH
 
 	stmt.Variable = p.current.Value
 	p.advance()

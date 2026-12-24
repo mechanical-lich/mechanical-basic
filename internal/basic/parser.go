@@ -327,6 +327,12 @@ func (p *Parser) parseForStatement() (Statement, error) {
 	// FOR EACH name IN collection. "each" stays a legal loop variable:
 	// FOR each = 1 TO 3 is still a counting loop.
 	if p.curIs("each") && p.peekAt(1).Type == TOKEN_IDENTIFIER {
+		p.advance() // consume EACH
+		return p.parseForEach(stmt.Pos)
+	}
+	// FOR name IN collection, with EACH left out. A counting loop always has
+	// "=" after its variable, so "in" there can only mean this.
+	if p.current.Type == TOKEN_IDENTIFIER && isWord(p.peekAt(1), "in") {
 		return p.parseForEach(stmt.Pos)
 	}
 

@@ -47,6 +47,7 @@ leave the loop, the same as `break`. All loops count toward the iteration limit.
 | `print x` | `print a, b; c` (comma adds a space, semicolon does not), bare `print` |
 | `a = b` (comparison) | `a == b` |
 | `if cond then` | `if cond` with `then` left off, when the condition ends the line |
+| `for each x in list` | `for x in list` |
 | | `a mod b`, `a ^ b` |
 | | names ending in `$`, such as `name$` and `mid$(...)` |
 
@@ -150,6 +151,12 @@ if errors.As(err, &limit) {
     // stopped by a limit or by the context, not by a bug in the script
 }
 ```
+
+`Lint(code)` reports likely mistakes without running the script. It currently
+flags a `LET` or `DIM` inside a `FOR` loop that re-declares a variable from the
+surrounding code. A `FOR` body has its own scope, so that `LET` makes a second
+variable and the outer one is silently left unchanged; write `x = ...` without
+`LET` to change it. (`WHILE`, `DO` and `IF` bodies share the surrounding scope.)
 
 Host functions can pass and return `map[string]any` and `[]any` values, which
 scripts can index directly. `Validate(code)` checks syntax without running.

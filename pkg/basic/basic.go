@@ -13,6 +13,9 @@ import (
 // tell it apart from an ordinary script failure.
 type LimitError = basic.LimitError
 
+// Warning is a likely mistake found by Lint, with its position in the source.
+type Warning = basic.Warning
+
 // ScriptError is an error a script raised itself with error("...").
 type ScriptError = basic.ScriptError
 
@@ -129,4 +132,12 @@ func (mb *MechBasic) CallContext(ctx context.Context, funcName string, args ...a
 	mb.interpreter.SetContext(ctx)
 	defer mb.interpreter.SetContext(nil)
 	return mb.interpreter.Call(funcName, args...)
+}
+
+// Lint checks code for likely mistakes without running it. A syntax error is
+// returned as the error. The one check so far is a LET or DIM inside a FOR
+// loop that re-declares a variable from the surrounding code: the loop gets
+// its own copy, and the outer variable is silently left unchanged.
+func (mb *MechBasic) Lint(code string) ([]Warning, error) {
+	return mb.interpreter.Lint(code)
 }
