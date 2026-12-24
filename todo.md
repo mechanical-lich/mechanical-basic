@@ -1,6 +1,5 @@
 # TODO
 
-- Add more utility functions to base langauge.  For sustainability we may make these registered external functions that get registered by default.   
-    - Math: POW, ABS, TAN, SIN, COS 
-    - String: LEN
-    - Random: RND
+- Single-line `IF cond THEN statement` (needs a syntax mode: it is ambiguous with the existing block form, which allows a statement on the THEN line)
+- `SELECT CASE`, `SUB`
+- Short-circuit `AND` / `OR` (both sides are always evaluated today)

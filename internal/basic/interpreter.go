@@ -1,6 +1,7 @@
 package basic
 
 import (
+	"context"
 	"fmt"
 	"hash/fnv"
 	"strconv"
@@ -63,6 +64,22 @@ type Interpreter struct {
 	breakFlag      bool // Set when BREAK is encountered
 	returnFlag     bool // Set when RETURN is encountered
 	returnValue    interface{}
+
+	// Built-in library functions. These are looked up after host-registered
+	// and script-defined functions, so adding a built-in can never shadow a
+	// name an existing host or script already uses.
+	builtinFuncs map[string]ExternalFunc
+
+	// Limits and cancellation
+	maxCallDepth int             // Max nesting of script function calls
+	callDepth    int             // Current nesting of script function calls
+	ctx          context.Context // Optional; checked on every loop iteration and call
+	continueFlag bool            // Set when CONTINUE is encountered
+
+	// Imports
+	importResolver ImportResolver  // Supplies source for IMPORT; nil disables it
+	imported       map[string]bool // Names imported during the current run
+	funcsShared    bool            // userFuncs aliases a cached map; copy before writing
 }
 
 // NewInterpreter creates a new interpreter instance
@@ -78,6 +95,8 @@ func NewInterpreter() *Interpreter {
 		scopeStack:    scopeStack,
 		scopes:        scopeStack,
 		astCache:      make(map[string]*cachedProgram),
+		builtinFuncs:  make(map[string]ExternalFunc),
+		maxCallDepth:  MaxCallDepth,
 		maxIterations: MaxIterations,
 		printFunc:     func(v interface{}) { fmt.Println(v) },
 	}
@@ -122,13 +141,11 @@ func (i *Interpreter) Load(code string) error {
 	for k, v := range cp.userFuncs {
 		i.userFuncs[k] = v
 	}
+	i.funcsShared = false
 	clear(i.globalScope)
 
 	if len(cp.topLevel) > 0 {
-		i.iterationCount = 0
-		i.breakFlag = false
-		i.returnFlag = false
-		i.returnValue = nil
+		i.resetRunState()
 		i.scopes = []map[string]interface{}{i.globalScope}
 
 		for _, stmt := range cp.topLevel {
@@ -157,10 +174,7 @@ func (i *Interpreter) Call(funcName string, args ...interface{}) (interface{}, e
 	}
 
 	// Reset execution state for this call
-	i.iterationCount = 0
-	i.breakFlag = false
-	i.returnFlag = false
-	i.returnValue = nil
+	i.resetRunState()
 
 	// Reuse the preallocated local scope — clear it then wire into scope stack.
 	clear(i.localScope)
@@ -204,7 +218,10 @@ func (i *Interpreter) getOrParseProgram(code string) (*cachedProgram, error) {
 		return nil, err
 	}
 
-	prog, err := Parse(tokens)
+	prog, err := ParseWithFuncs(tokens, func(name string) bool {
+		_, ok := i.externalFuncs[name]
+		return ok
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -233,11 +250,9 @@ func (i *Interpreter) hashCode(code string) string {
 
 // executeProgram runs the program using the precomputed cached split.
 func (i *Interpreter) executeProgram(cp *cachedProgram) error {
-	i.iterationCount = 0
-	i.breakFlag = false
-	i.returnFlag = false
-	i.returnValue = nil
+	i.resetRunState()
 	i.userFuncs = cp.userFuncs
+	i.funcsShared = true
 
 	for _, stmt := range cp.topLevel {
 		if err := i.executeStatement(stmt); err != nil {
@@ -280,6 +295,19 @@ func (i *Interpreter) executeStatement(stmt Statement) error {
 	case *FunctionStatement:
 		// Already collected in first pass
 		return nil
+	case *WhileStatement:
+		return i.executeWhileStatement(s)
+	case *DoLoopStatement:
+		return i.executeDoLoopStatement(s)
+	case *ForEachStatement:
+		return i.executeForEachStatement(s)
+	case *ContinueStatement:
+		i.continueFlag = true
+		return nil
+	case *TryStatement:
+		return i.executeTryStatement(s)
+	case *ImportStatement:
+		return i.executeImportStatement(s)
 	default:
 		return fmt.Errorf("unknown statement type: %T", stmt)
 	}
@@ -420,17 +448,28 @@ func (i *Interpreter) executeForStatement(stmt *ForStatement) error {
 		return i.runtimeError(stmt, "FOR end value must be numeric")
 	}
 
+	step := 1
+	if stmt.Step != nil {
+		stepVal, err := i.evaluateExpression(stmt.Step)
+		if err != nil {
+			return err
+		}
+		step, ok = i.toInt(stepVal)
+		if !ok || step == 0 {
+			return i.runtimeError(stmt, "FOR step must be a non-zero whole number")
+		}
+	}
+
 	// Create a new scope for the loop variable (doesn't leak)
 	i.pushScope()
 	defer i.popScope()
 
 	varName := stmt.Variable
 
-	for j := startInt; j <= endInt; j++ {
+	for j := startInt; (step > 0 && j <= endInt) || (step < 0 && j >= endInt); j += step {
 		// Check infinite loop protection
-		i.iterationCount++
-		if i.iterationCount > i.maxIterations {
-			return i.runtimeError(stmt, "maximum iterations exceeded (%d)", i.maxIterations)
+		if err := i.countIteration(stmt); err != nil {
+			return err
 		}
 
 		i.currentScope()[varName] = j
@@ -438,6 +477,7 @@ func (i *Interpreter) executeForStatement(stmt *ForStatement) error {
 		if err := i.executeBlock(stmt.Body); err != nil {
 			return err
 		}
+		i.continueFlag = false
 
 		if i.breakFlag {
 			i.breakFlag = false
@@ -465,11 +505,35 @@ func (i *Interpreter) executeReturnStatement(stmt *ReturnStatement) error {
 }
 
 func (i *Interpreter) executePrintStatement(stmt *PrintStatement) error {
+	if stmt.Value == nil {
+		i.printFunc("")
+		return nil
+	}
+
 	val, err := i.evaluateExpression(stmt.Value)
 	if err != nil {
 		return err
 	}
-	i.printFunc(val)
+
+	// A single item is passed through untouched so hosts still see its real type.
+	if len(stmt.Rest) == 0 {
+		i.printFunc(val)
+		return nil
+	}
+
+	var line strings.Builder
+	line.WriteString(i.toString(val))
+	for idx, item := range stmt.Rest {
+		itemVal, err := i.evaluateExpression(item)
+		if err != nil {
+			return err
+		}
+		if stmt.Seps[idx] == TOKEN_COMMA {
+			line.WriteByte(' ')
+		}
+		line.WriteString(i.toString(itemVal))
+	}
+	i.printFunc(line.String())
 	return nil
 }
 
@@ -478,7 +542,7 @@ func (i *Interpreter) executeBlock(statements []Statement) error {
 		if err := i.executeStatement(stmt); err != nil {
 			return err
 		}
-		if i.breakFlag || i.returnFlag {
+		if i.breakFlag || i.returnFlag || i.continueFlag {
 			break
 		}
 	}
@@ -509,6 +573,12 @@ func (i *Interpreter) evaluateExpression(expr Expression) (interface{}, error) {
 		return i.evaluateUnaryExpr(e)
 	case *CallExpr:
 		return i.evaluateCallExpr(e)
+	case *SubscriptExpr:
+		return i.evaluateSubscriptExpr(e)
+	case *ArrayLiteral:
+		return i.evaluateArrayLiteral(e)
+	case *MapLiteral:
+		return i.evaluateMapLiteral(e)
 	default:
 		return nil, fmt.Errorf("unknown expression type: %T", expr)
 	}
@@ -535,6 +605,10 @@ func (i *Interpreter) evaluateBinaryExpr(expr *BinaryExpr) (interface{}, error) 
 		return i.multiplyValues(left, right)
 	case TOKEN_SLASH:
 		return i.divideValues(left, right)
+	case TOKEN_MOD:
+		return i.modValues(left, right)
+	case TOKEN_CARET:
+		return i.powValues(left, right)
 
 	// Comparison
 	case TOKEN_EQ:
@@ -609,12 +683,33 @@ func (i *Interpreter) evaluateCallExpr(expr *CallExpr) (interface{}, error) {
 		return i.callUserFunction(fn, args)
 	}
 
+	// Built-in library functions come last so they never shadow the above.
+	if fn, ok := i.builtinFuncs[name]; ok {
+		return fn(args...)
+	}
+
+	// QBasic-style element read: A(i) where A is an array or map variable.
+	if len(args) == 1 {
+		if val, err := i.getVariable(name); err == nil && isCollection(val) {
+			return i.indexInto(expr, val, args[0], name)
+		}
+	}
+
 	return nil, i.runtimeError(expr, "undefined function: %s", expr.Name)
 }
 
 func (i *Interpreter) callUserFunction(fn *FunctionStatement, args []interface{}) (interface{}, error) {
 	if len(args) != len(fn.Params) {
 		return nil, fmt.Errorf("function %s expects %d arguments, got %d", fn.Name, len(fn.Params), len(args))
+	}
+
+	i.callDepth++
+	defer func() { i.callDepth-- }()
+	if i.callDepth > i.maxCallDepth {
+		return nil, &LimitError{msg: fmt.Sprintf("maximum call depth exceeded (%d) in function %s", i.maxCallDepth, fn.Name)}
+	}
+	if err := i.checkCancel(); err != nil {
+		return nil, err
 	}
 
 	// Push new scope for function
@@ -634,6 +729,10 @@ func (i *Interpreter) callUserFunction(fn *FunctionStatement, args []interface{}
 
 	// Execute function body
 	if err := i.executeBlock(fn.Body); err != nil {
+		// Restore the caller's return state so a TRY/CATCH further up
+		// resumes with the state it had before this call.
+		i.returnFlag = oldReturnFlag
+		i.returnValue = oldReturnValue
 		return nil, err
 	}
 
@@ -841,6 +940,8 @@ func (i *Interpreter) toString(val interface{}) string {
 		return "false"
 	case nil:
 		return ""
+	case map[string]interface{}:
+		return stringifyMap(v)
 	default:
 		return fmt.Sprintf("%v", v)
 	}
@@ -926,107 +1027,5 @@ func (i *Interpreter) executeDimStatement(stmt *DimStatement) error {
 	}
 
 	i.currentScope()[stmt.Name] = arr
-	return nil
-}
-
-// evaluateIndexExpr reads A[i] — looks up the array, evaluates the index, bounds-checks, returns the slot.
-func (i *Interpreter) evaluateIndexExpr(expr *IndexExpr) (interface{}, error) {
-	name := expr.Name
-	val, err := i.getVariable(name)
-	if err != nil {
-		return nil, err
-	}
-
-	arr, ok := val.([]interface{})
-	if !ok {
-		return nil, i.runtimeError(expr, "%s is not an array", expr.Name)
-	}
-
-	idxVal, err := i.evaluateExpression(expr.Index)
-	if err != nil {
-		return nil, err
-	}
-
-	idx, ok := i.toInt(idxVal)
-	if !ok {
-		return nil, i.runtimeError(expr, "array index must be numeric")
-	}
-
-	if idx < 0 || idx >= len(arr) {
-		return nil, i.runtimeError(expr, "array index %d out of bounds (0..%d)", idx, len(arr)-1)
-	}
-
-	return arr[idx], nil
-}
-
-// executeIndexedAssign handles A[i] = expr, A[i] += expr, A[i]++, etc.
-func (i *Interpreter) executeIndexedAssign(stmt *AssignStatement, name string) error {
-	val, err := i.getVariable(name)
-	if err != nil {
-		return err
-	}
-
-	arr, ok := val.([]interface{})
-	if !ok {
-		return i.runtimeError(stmt, "%s is not an array", stmt.Name)
-	}
-
-	idxVal, err := i.evaluateExpression(stmt.Index)
-	if err != nil {
-		return err
-	}
-
-	idx, ok := i.toInt(idxVal)
-	if !ok {
-		return i.runtimeError(stmt, "array index must be numeric")
-	}
-
-	if idx < 0 || idx >= len(arr) {
-		return i.runtimeError(stmt, "array index %d out of bounds (0..%d)", idx, len(arr)-1)
-	}
-
-	switch stmt.Operator {
-	case TOKEN_EQ:
-		newVal, err := i.evaluateExpression(stmt.Value)
-		if err != nil {
-			return err
-		}
-		arr[idx] = newVal
-	case TOKEN_PLUS_EQ:
-		addend, err := i.evaluateExpression(stmt.Value)
-		if err != nil {
-			return err
-		}
-		newVal, err := i.addValues(arr[idx], addend)
-		if err != nil {
-			return i.runtimeError(stmt, "cannot add %T to %T", addend, arr[idx])
-		}
-		arr[idx] = newVal
-	case TOKEN_MINUS_EQ:
-		subtrahend, err := i.evaluateExpression(stmt.Value)
-		if err != nil {
-			return err
-		}
-		newVal, err := i.subtractValues(arr[idx], subtrahend)
-		if err != nil {
-			return i.runtimeError(stmt, "cannot subtract %T from %T", subtrahend, arr[idx])
-		}
-		arr[idx] = newVal
-	case TOKEN_PLUS_PLUS:
-		newVal, err := i.addValues(arr[idx], 1)
-		if err != nil {
-			return i.runtimeError(stmt, "cannot increment %T", arr[idx])
-		}
-		arr[idx] = newVal
-	case TOKEN_MINUS_MINUS:
-		newVal, err := i.subtractValues(arr[idx], 1)
-		if err != nil {
-			return i.runtimeError(stmt, "cannot decrement %T", arr[idx])
-		}
-		arr[idx] = newVal
-	default:
-		return i.runtimeError(stmt, "unknown assignment operator: %s", stmt.Operator)
-	}
-
 	return nil
 }

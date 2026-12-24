@@ -442,6 +442,7 @@ let RAD_TO_DEG = 180 / PI
 
 ## Next Steps
 
+- See [Extended Language](extended-language.md) for the string, collection and JSON functions
 - Learn how to create [External Functions](external-functions.md) to extend functionality
 - Review [Syntax Reference](syntax-reference.md) for language features
 - See [Getting Started](getting-started.md) for setup instructions

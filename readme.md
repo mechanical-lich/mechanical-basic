@@ -141,3 +141,6 @@ Comments:
 ```
 # Use a pound or hash as a comment 
 ```
+
+## Extended language
+While/do loops, `FOR ... STEP`, `FOR EACH`, maps and array literals, JSON, string functions, `TRY`/`CATCH`, `IMPORT`, and host-side limits and cancellation are documented in [docs/extended-language.md](docs/extended-language.md). They are additive: existing scripts run unchanged.

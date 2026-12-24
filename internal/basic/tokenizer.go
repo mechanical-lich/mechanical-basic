@@ -71,7 +71,8 @@ func (t *Tokenizer) NextToken() (Token, error) {
 	ch := t.advance()
 
 	// Comments
-	if ch == '#' {
+	// '#' is the native comment marker; a single quote is the QBasic one.
+	if ch == '#' || ch == '\'' {
 		return t.scanComment(), nil
 	}
 
@@ -112,6 +113,14 @@ func (t *Tokenizer) NextToken() (Token, error) {
 		return t.makeToken(TOKEN_COMMA, ","), nil
 	case ':':
 		return t.makeToken(TOKEN_COLON, ":"), nil
+	case '^':
+		return t.makeToken(TOKEN_CARET, "^"), nil
+	case '{':
+		return t.makeToken(TOKEN_LBRACE, "{"), nil
+	case '}':
+		return t.makeToken(TOKEN_RBRACE, "}"), nil
+	case ';':
+		return t.makeToken(TOKEN_SEMICOLON, ";"), nil
 	case '*':
 		return t.makeToken(TOKEN_STAR, "*"), nil
 	case '/':
@@ -208,10 +217,12 @@ func (t *Tokenizer) scanString() (Token, error) {
 				builder.WriteRune('\r')
 			default:
 				// For unknown escapes, just include the character literally
-				builder.WriteRune(escaped)
+				builder.WriteByte(byte(escaped))
 			}
 		} else {
-			builder.WriteRune(t.advance())
+			// The input is scanned a byte at a time, so copy bytes through
+			// unchanged; re-encoding each as a rune would corrupt UTF-8 text.
+			builder.WriteByte(byte(t.advance()))
 		}
 	}
 
@@ -247,6 +258,11 @@ func (t *Tokenizer) scanNumber() Token {
 // scanIdentifier scans an identifier or keyword
 func (t *Tokenizer) scanIdentifier() Token {
 	for !t.isAtEnd() && (unicode.IsLetter(t.peek()) || unicode.IsDigit(t.peek()) || t.peek() == '_') {
+		t.advance()
+	}
+
+	// QBasic type sigil: NAME$ is an identifier distinct from NAME.
+	if !t.isAtEnd() && t.peek() == '$' {
 		t.advance()
 	}
 

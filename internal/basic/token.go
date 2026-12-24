@@ -60,6 +60,14 @@ const (
 	TOKEN_RBRACKET // ]
 	TOKEN_COMMA    // ,
 	TOKEN_COLON    // :
+
+	// Added after the original set. Keep new token types at the end so the
+	// numeric values of the earlier ones never change.
+	TOKEN_CARET     // ^
+	TOKEN_LBRACE    // {
+	TOKEN_RBRACE    // }
+	TOKEN_SEMICOLON // ;
+	TOKEN_MOD       // MOD (contextual: produced by the parser, never the tokenizer)
 )
 
 // Token represents a lexical token with its type, value, and position
@@ -120,6 +128,11 @@ func (t TokenType) String() string {
 		TOKEN_DIM:         "DIM",
 		TOKEN_COMMA:       "COMMA",
 		TOKEN_COLON:       "COLON",
+		TOKEN_CARET:       "CARET",
+		TOKEN_LBRACE:      "LBRACE",
+		TOKEN_RBRACE:      "RBRACE",
+		TOKEN_SEMICOLON:   "SEMICOLON",
+		TOKEN_MOD:         "MOD",
 	}
 	if name, ok := names[t]; ok {
 		return name

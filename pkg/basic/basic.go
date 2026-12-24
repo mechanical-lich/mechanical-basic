@@ -1,9 +1,20 @@
 package basic
 
 import (
+	"context"
+
 	"github.com/mechanical-lich/mechanical-basic/internal/basic"
 	mathlib "github.com/mechanical-lich/mechanical-basic/internal/math_lib"
+	"github.com/mechanical-lich/mechanical-basic/internal/stdlib"
 )
+
+// LimitError is the error a script stops with when it exceeds the iteration
+// or call-depth limit, or when its context is cancelled. Use errors.As to
+// tell it apart from an ordinary script failure.
+type LimitError = basic.LimitError
+
+// ScriptError is an error a script raised itself with error("...").
+type ScriptError = basic.ScriptError
 
 type MechBasic struct {
 	interpreter *basic.Interpreter
@@ -16,6 +27,9 @@ func NewMechanicalBasic() *MechBasic {
 
 	// Register built-in math functions
 	mb.RegisterMathLibrary()
+
+	// Register the string, collection and JSON library
+	mb.RegisterStdLib()
 
 	return mb
 }
@@ -60,4 +74,59 @@ func (mb *MechBasic) RegisterMathLibrary() {
 
 func (mb *MechBasic) SetPrintFunc(fn func(value any)) {
 	mb.interpreter.SetPrintFunc(fn)
+}
+
+// RegisterStdLib registers the string, collection and JSON functions, plus
+// error(). They are built-ins: a host function registered with RegisterFunc,
+// or a function the script defines, takes priority over a built-in of the
+// same name.
+func (mb *MechBasic) RegisterStdLib() {
+	for name, fn := range stdlib.Functions() {
+		mb.interpreter.RegisterBuiltin(name, fn)
+	}
+	mb.interpreter.RegisterBuiltin("error", basic.RaiseError)
+}
+
+// Validate checks code for syntax errors without running it.
+func (mb *MechBasic) Validate(code string) error {
+	return mb.interpreter.Validate(code)
+}
+
+// SetMaxIterations sets how many loop iterations one Run, Load or Call may
+// perform in total before it is stopped (default 100000).
+func (mb *MechBasic) SetMaxIterations(max int) {
+	mb.interpreter.SetMaxIterations(max)
+}
+
+// SetMaxCallDepth sets how deeply script function calls may nest (default 10000).
+func (mb *MechBasic) SetMaxCallDepth(max int) {
+	mb.interpreter.SetMaxCallDepth(max)
+}
+
+// SetImportResolver sets the function that returns the source for an
+// IMPORT "name" statement. Without one, IMPORT fails.
+func (mb *MechBasic) SetImportResolver(resolver func(name string) (string, error)) {
+	mb.interpreter.SetImportResolver(resolver)
+}
+
+// RunContext is Run with a context: the script is stopped with a LimitError
+// soon after ctx is cancelled or its deadline passes.
+func (mb *MechBasic) RunContext(ctx context.Context, code string) error {
+	mb.interpreter.SetContext(ctx)
+	defer mb.interpreter.SetContext(nil)
+	return mb.interpreter.Interpret(code)
+}
+
+// LoadContext is Load with a context. See RunContext.
+func (mb *MechBasic) LoadContext(ctx context.Context, code string) error {
+	mb.interpreter.SetContext(ctx)
+	defer mb.interpreter.SetContext(nil)
+	return mb.interpreter.Load(code)
+}
+
+// CallContext is Call with a context. See RunContext.
+func (mb *MechBasic) CallContext(ctx context.Context, funcName string, args ...any) (any, error) {
+	mb.interpreter.SetContext(ctx)
+	defer mb.interpreter.SetContext(nil)
+	return mb.interpreter.Call(funcName, args...)
 }

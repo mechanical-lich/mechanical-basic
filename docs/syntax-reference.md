@@ -362,5 +362,6 @@ next i
 
 ## Next Steps
 
+- See [Extended Language](extended-language.md) for while loops, maps, JSON, error handling and imports
 - Explore [Built-in Functions](built-in-functions.md) for math and utility functions
 - Learn about [External Functions](external-functions.md) to extend the language

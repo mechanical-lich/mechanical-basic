@@ -10,7 +10,22 @@ type Parser struct {
 	tokens  []Token
 	pos     int
 	current Token
+
+	// isFunc reports whether the host has registered a function with this name.
+	// Contextual keywords step aside for such names, so a host function called
+	// "while" keeps working as a call. May be nil.
+	isFunc func(name string) bool
+
+	// scriptFuncs holds the names of functions the script itself defines.
+	scriptFuncs map[string]bool
+
+	depth      int // nesting of expressions and blocks, to bound recursion
+	blockDepth int // 0 at top level
 }
+
+// maxParseDepth bounds how deeply expressions and blocks may nest, so a hostile
+// or runaway script cannot exhaust the Go stack.
+const maxParseDepth = 1000
 
 // NewParser creates a new parser for the given tokens
 func NewParser(tokens []Token) *Parser {
@@ -21,7 +36,23 @@ func NewParser(tokens []Token) *Parser {
 	if len(tokens) > 0 {
 		p.current = tokens[0]
 	}
+	for idx := 0; idx+1 < len(tokens); idx++ {
+		if tokens[idx].Type == TOKEN_FUNCTION && tokens[idx+1].Type == TOKEN_IDENTIFIER {
+			if p.scriptFuncs == nil {
+				p.scriptFuncs = make(map[string]bool)
+			}
+			p.scriptFuncs[tokens[idx+1].Value] = true
+		}
+	}
 	return p
+}
+
+// ParseWithFuncs parses like Parse, but treats any name for which isFunc
+// returns true as an ordinary function name rather than a contextual keyword.
+func ParseWithFuncs(tokens []Token, isFunc func(name string) bool) (*Program, error) {
+	p := NewParser(tokens)
+	p.isFunc = isFunc
+	return p.ParseProgram()
 }
 
 // Parse parses the tokens into a Program AST
@@ -75,6 +106,9 @@ func (p *Parser) parseStatement() (Statement, error) {
 	case TOKEN_DIM:
 		return p.parseDimStatement()
 	case TOKEN_IDENTIFIER:
+		if stmt, ok, err := p.parseSoftStatement(); ok || err != nil {
+			return stmt, err
+		}
 		return p.parseIdentifierStatement()
 	default:
 		return nil, p.error("unexpected token %s", p.current.Type)
@@ -128,27 +162,7 @@ func (p *Parser) parseIdentifierStatement() (Statement, error) {
 		}
 		p.advance() // consume ]
 
-		switch p.current.Type {
-		case TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ:
-			op := p.current.Type
-			p.advance()
-			value, err := p.parseExpression()
-			if err != nil {
-				return nil, err
-			}
-			p.consumeNewlineOrEOF()
-			return &AssignStatement{Pos: pos, Name: name, Index: indexExpr, Operator: op, Value: value}, nil
-		case TOKEN_PLUS_PLUS:
-			p.advance()
-			p.consumeNewlineOrEOF()
-			return &AssignStatement{Pos: pos, Name: name, Index: indexExpr, Operator: TOKEN_PLUS_PLUS, Value: nil}, nil
-		case TOKEN_MINUS_MINUS:
-			p.advance()
-			p.consumeNewlineOrEOF()
-			return &AssignStatement{Pos: pos, Name: name, Index: indexExpr, Operator: TOKEN_MINUS_MINUS, Value: nil}, nil
-		default:
-			return nil, p.error("expected assignment operator after array index")
-		}
+		return p.parseIndexedAssign(pos, name, indexExpr)
 	}
 
 	// Check for assignment operators
@@ -179,6 +193,10 @@ func (p *Parser) parseIdentifierStatement() (Statement, error) {
 		args, err := p.parseArguments()
 		if err != nil {
 			return nil, err
+		}
+		// QBasic-style element assignment: A(i) = expr
+		if len(args) == 1 && (p.current.Type == TOKEN_LBRACKET || isAssignOp(p.current.Type)) {
+			return p.parseIndexedAssign(pos, name, args[0])
 		}
 		p.consumeNewlineOrEOF()
 		return &ExpressionStatement{
@@ -248,7 +266,7 @@ func (p *Parser) parseIfStatement() (*IfStatement, error) {
 	p.consumeNewline()
 
 	// Parse THEN block
-	stmt.ThenBlock, err = p.parseBlock(TOKEN_ELSEIF, TOKEN_ELSE, TOKEN_ENDIF)
+	stmt.ThenBlock, err = p.parseBlock(p.atIfBranchEnd)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +287,7 @@ func (p *Parser) parseIfStatement() (*IfStatement, error) {
 		p.advance()
 		p.consumeNewline()
 
-		elseIfBlock, err := p.parseBlock(TOKEN_ELSEIF, TOKEN_ELSE, TOKEN_ENDIF)
+		elseIfBlock, err := p.parseBlock(p.atIfBranchEnd)
 		if err != nil {
 			return nil, err
 		}
@@ -286,29 +304,35 @@ func (p *Parser) parseIfStatement() (*IfStatement, error) {
 		p.advance() // consume ELSE
 		p.consumeNewline()
 
-		stmt.ElseBlock, err = p.parseBlock(TOKEN_ENDIF)
+		stmt.ElseBlock, err = p.parseBlock(p.atEndIf)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	// Expect ENDIF
-	if p.current.Type != TOKEN_ENDIF {
+	if !p.atEndIf() {
 		return nil, p.error("expected ENDIF")
 	}
-	p.advance()
+	p.consumeEnd()
 	p.consumeNewlineOrEOF()
 
 	return stmt, nil
 }
 
 // parseForStatement parses: FOR var = start TO end ... NEXT var
-func (p *Parser) parseForStatement() (*ForStatement, error) {
+func (p *Parser) parseForStatement() (Statement, error) {
 	stmt := &ForStatement{
 		Pos: Pos{Line: p.current.Line, Column: p.current.Column},
 	}
 
 	p.advance() // consume FOR
+
+	// FOR EACH name IN collection. "each" stays a legal loop variable:
+	// FOR each = 1 TO 3 is still a counting loop.
+	if p.curIs("each") && p.peekAt(1).Type == TOKEN_IDENTIFIER {
+		return p.parseForEach(stmt.Pos)
+	}
 
 	if p.current.Type != TOKEN_IDENTIFIER {
 		return nil, p.error("expected identifier after FOR")
@@ -338,10 +362,19 @@ func (p *Parser) parseForStatement() (*ForStatement, error) {
 	}
 	stmt.End = end
 
+	if p.curIs("step") && !p.usedAsName() {
+		p.advance()
+		step, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Step = step
+	}
+
 	p.consumeNewline()
 
 	// Parse body
-	stmt.Body, err = p.parseBlock(TOKEN_NEXT)
+	stmt.Body, err = p.parseBlock(p.atNext)
 	if err != nil {
 		return nil, err
 	}
@@ -418,15 +451,15 @@ func (p *Parser) parseFunctionStatement() (*FunctionStatement, error) {
 
 	// Parse body
 	var err error
-	stmt.Body, err = p.parseBlock(TOKEN_ENDFUNCTION)
+	stmt.Body, err = p.parseBlock(p.atEndFunction)
 	if err != nil {
 		return nil, err
 	}
 
-	if p.current.Type != TOKEN_ENDFUNCTION {
+	if !p.atEndFunction() {
 		return nil, p.error("expected ENDFUNCTION")
 	}
-	p.advance()
+	p.consumeEnd()
 	p.consumeNewlineOrEOF()
 
 	return stmt, nil
@@ -459,19 +492,47 @@ func (p *Parser) parsePrintStatement() (*PrintStatement, error) {
 	}
 	p.advance() // consume PRINT
 
+	// Bare PRINT emits an empty line.
+	if isLineEnd(p.current) {
+		p.consumeNewlineOrEOF()
+		return stmt, nil
+	}
+
 	expr, err := p.parseExpression()
 	if err != nil {
 		return nil, err
 	}
 	stmt.Value = expr
 
+	// PRINT a, b; c  (comma joins with a space, semicolon joins directly)
+	for p.current.Type == TOKEN_COMMA || p.current.Type == TOKEN_SEMICOLON {
+		sep := p.current.Type
+		p.advance()
+		if isLineEnd(p.current) {
+			break // trailing separator
+		}
+		item, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Rest = append(stmt.Rest, item)
+		stmt.Seps = append(stmt.Seps, sep)
+	}
+
 	p.consumeNewlineOrEOF()
 	return stmt, nil
 }
 
-// parseBlock parses statements until one of the terminator tokens is found
-func (p *Parser) parseBlock(terminators ...TokenType) ([]Statement, error) {
+// parseBlock parses statements until atEnd reports a block terminator
+func (p *Parser) parseBlock(atEnd func() bool) ([]Statement, error) {
 	var statements []Statement
+
+	p.depth++
+	p.blockDepth++
+	defer func() { p.depth--; p.blockDepth-- }()
+	if p.depth > maxParseDepth {
+		return nil, p.error("blocks are nested too deeply")
+	}
 
 	for !p.isAtEnd() {
 		p.skipNewlines()
@@ -479,11 +540,8 @@ func (p *Parser) parseBlock(terminators ...TokenType) ([]Statement, error) {
 			break
 		}
 
-		// Check for terminators
-		for _, t := range terminators {
-			if p.current.Type == t {
-				return statements, nil
-			}
+		if atEnd() {
+			return statements, nil
 		}
 
 		stmt, err := p.parseStatement()
@@ -533,6 +591,9 @@ func (p *Parser) parsePrecedence(minPrec precedence) (Expression, error) {
 		}
 
 		op := p.current.Type
+		if op == TOKEN_IDENTIFIER {
+			op = TOKEN_MOD // the only infix word operator
+		}
 		p.advance()
 
 		right, err := p.parsePrecedence(prec + 1)
@@ -566,12 +627,23 @@ func (p *Parser) getInfixPrecedence() precedence {
 		return precTerm
 	case TOKEN_STAR, TOKEN_SLASH:
 		return precFactor
+	case TOKEN_IDENTIFIER:
+		if p.current.Value == "mod" && !p.usedAsName() {
+			return precFactor
+		}
+		return precNone
 	default:
 		return precNone
 	}
 }
 
 func (p *Parser) parseUnary() (Expression, error) {
+	p.depth++
+	defer func() { p.depth-- }()
+	if p.depth > maxParseDepth {
+		return nil, p.error("expression is nested too deeply")
+	}
+
 	if p.current.Type == TOKEN_NOT || p.current.Type == TOKEN_MINUS {
 		pos := Pos{Line: p.current.Line, Column: p.current.Column}
 		op := p.current.Type
@@ -585,10 +657,53 @@ func (p *Parser) parseUnary() (Expression, error) {
 		return &UnaryExpr{Pos: pos, Operator: op, Operand: operand}, nil
 	}
 
-	return p.parseCall()
+	return p.parsePower()
+}
+
+// parsePower parses base ^ exponent. It binds tighter than unary minus on the
+// left (-2 ^ 2 is -4) and is right-associative (2 ^ 3 ^ 2 is 2 ^ 9).
+func (p *Parser) parsePower() (Expression, error) {
+	base, err := p.parseCall()
+	if err != nil {
+		return nil, err
+	}
+	if p.current.Type != TOKEN_CARET {
+		return base, nil
+	}
+	p.advance()
+	exponent, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	line, col := base.Position()
+	return &BinaryExpr{Pos: Pos{Line: line, Column: col}, Left: base, Operator: TOKEN_CARET, Right: exponent}, nil
 }
 
 func (p *Parser) parseCall() (Expression, error) {
+	expr, err := p.parsePostfixBase()
+	if err != nil {
+		return nil, err
+	}
+
+	// Further subscripts chain onto any value: a[1]["k"], f()[0]
+	for p.current.Type == TOKEN_LBRACKET {
+		line, col := expr.Position()
+		p.advance() // consume [
+		indexExpr, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		if p.current.Type != TOKEN_RBRACKET {
+			return nil, p.error("expected ']' after index")
+		}
+		p.advance() // consume ]
+		expr = &SubscriptExpr{Pos: Pos{Line: line, Column: col}, Target: expr, Index: indexExpr}
+	}
+
+	return expr, nil
+}
+
+func (p *Parser) parsePostfixBase() (Expression, error) {
 	expr, err := p.parsePrimary()
 	if err != nil {
 		return nil, err
@@ -707,6 +822,12 @@ func (p *Parser) parsePrimary() (Expression, error) {
 		}
 		p.advance()
 		return expr, nil
+
+	case TOKEN_LBRACKET:
+		return p.parseArrayLiteral(pos)
+
+	case TOKEN_LBRACE:
+		return p.parseMapLiteral(pos)
 
 	default:
 		return nil, p.error("unexpected token in expression: %s", p.current.Type)

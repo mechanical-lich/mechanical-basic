@@ -67,9 +67,10 @@ func (s *LetStatement) statement() {}
 type AssignStatement struct {
 	Pos
 	Name     string
-	Index    Expression // non-nil when assigning to an array slot: A[i] = ...
-	Operator TokenType  // TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ, TOKEN_PLUS_PLUS, TOKEN_MINUS_MINUS
-	Value    Expression // nil for ++ and --
+	Index    Expression   // non-nil when assigning to an array slot: A[i] = ...
+	Path     []Expression // further indices for nested targets: A[i][j]["k"] = ...
+	Operator TokenType    // TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ, TOKEN_PLUS_PLUS, TOKEN_MINUS_MINUS
+	Value    Expression   // nil for ++ and --
 }
 
 func (s *AssignStatement) node()      {}
@@ -110,6 +111,7 @@ type ForStatement struct {
 	Variable string
 	Start    Expression
 	End      Expression
+	Step     Expression // nil means a step of 1
 	Body     []Statement
 }
 
@@ -144,10 +146,12 @@ type ReturnStatement struct {
 func (s *ReturnStatement) node()      {}
 func (s *ReturnStatement) statement() {}
 
-// PrintStatement represents: PRINT expr
+// PrintStatement represents: PRINT expr, or PRINT a, b; c
 type PrintStatement struct {
 	Pos
-	Value Expression
+	Value Expression   // nil for a bare PRINT (prints an empty line)
+	Rest  []Expression // further items after the first
+	Seps  []TokenType  // separator before each Rest item: TOKEN_COMMA or TOKEN_SEMICOLON
 }
 
 func (s *PrintStatement) node()      {}
