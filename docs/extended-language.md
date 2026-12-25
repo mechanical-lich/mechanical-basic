@@ -51,6 +51,7 @@ leave the loop, the same as `break`. All loops count toward the iteration limit.
 | `for each x in list` | `for x in list` |
 | `if cond then` ... `endif` | `if cond then statement` on one line, with no `endif` (see below) |
 | `x += 1`, `a[i] = 2` | `let x += 1`, `let a[i] = 2` (`let` in front of an update changes nothing) |
+| `rnd()` | `rnd`: a function that needs no arguments, without its parentheses (see below) |
 | | `a mod b`, `a ^ b` |
 | | names ending in `$`, such as `name$` and `mid$(...)` |
 
@@ -58,6 +59,39 @@ leave the loop, the same as `break`. All loops count toward the iteration limit.
 
 Not supported: `SUB`, `SELECT CASE`, `DIM x AS type`, and returning a value
 by assigning to the function's name.
+
+## Calling a function without parentheses
+
+```basic
+let n = rnd * 10
+let word = words[int(rnd * len(words))]
+
+function lives()
+    return 3
+endfunction
+print lives + 1          ' 4
+```
+
+A bare name in an expression is a variable if there is one of that name.
+Only if there is none is it looked up as a function, in the usual order (host,
+script, built-in), and called with no arguments, each time the expression is
+evaluated.
+
+**Variables always win.** After `let rnd = 5`, `rnd` is `5` and only `rnd()`
+is a random number. That includes a global, and a variable of the function
+that called this one. `Lint` warns when a script uses a name both ways.
+
+A function that needs arguments has to be called with them, and the error says
+so: `area is a function that needs 2 arguments: call it as area(w, h)`. When a
+host or built-in function fails because it was given none, its own message is
+included. `sum` and `error` accept empty parentheses but are never called by
+their bare names, so that a variable `sum` that was never set is still an
+error rather than `0`.
+
+Parentheses are still required when the call is the whole statement: `beep()`,
+not `beep`. A bare name is not a call either as the target of an assignment,
+or in front of `[`: `f[0]` is an element of a variable `f`, while `f()[0]`
+calls `f`.
 
 ## Single-line IF
 
@@ -259,6 +293,10 @@ An error returned by a host function comes back wrapped in a `RuntimeError`
 that adds the line. Use `errors.Is` / `errors.As` to reach the original; it is
 no longer `==` to the error `Run` or `Call` returns.
 
+A script can call a host function by its bare name, with no arguments, so a
+function should check `len(args)` and return an error when it is given too
+few. The error a script author sees includes that message.
+
 `Lint(code)` reports likely mistakes without running the script. Everything
 it flags is valid code that runs without an error and quietly does the wrong
 thing:
@@ -269,8 +307,9 @@ thing:
 | Result of a built-in thrown away | `push(arr, x)` on its own line | `push`, `sort`, `replace`, `trim` and the rest return a new value and change nothing. Write `arr = push(arr, x)`. |
 | Whole-number division | `done * 100 / total` with two counters | The result is truncated. See *Whole-number division* above. |
 | `IF` with a statement after `THEN` and a later `ENDIF` | `if x then y = 1` ... `endif` | Valid, but if the first line was meant as a single-line `IF` the `ENDIF` pulls every line in between into it. |
+| Variable that hides a function | `x = rnd` and later `let rnd = 5`, `print rnd` | Once the variable exists, the bare name means the variable. Also reported when a function calls `rnd` bare and is itself called from code with a variable `rnd`, which it can see. Rename the variable or write `rnd()`. |
 
-The checks only apply to the built-in functions themselves: a host or script
+The checks on built-ins only apply to the built-in functions themselves: a host or script
 function named `push` is not second-guessed. Warnings are advice, not errors;
 the division and `IF` warnings in particular also fire on code that means
 exactly what it says.

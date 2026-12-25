@@ -6,6 +6,24 @@ nav_order: 6
 
 # Upgrading
 
+## From v1.4.2 or earlier
+
+Nothing is required. A function can now be called without parentheses when it
+is given no arguments: see
+[Extended Language](extended-language.md#calling-a-function-without-parentheses).
+Only code that stopped with `undefined variable: name` behaves differently,
+and only where `name` is also a function:
+
+- The function is called instead, or, if it needs arguments, the error says
+  that. A name that is neither a variable nor a function gives the same error
+  as before.
+- A script that uses `try` to find out whether a variable has been set
+  (`try` / `x = level` / `catch` / `level = 1`) no longer reaches the `catch`
+  if there is also a function `level`.
+- A host function that returns a default instead of an error when it is given
+  no arguments hides a misspelt or unset variable of the same name. Return an
+  error when arguments are missing.
+
 ## From v1.3.1 or earlier
 
 ### Required: check the right side of every `and` / `or`

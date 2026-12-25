@@ -70,6 +70,9 @@ type Interpreter struct {
 	// name an existing host or script already uses.
 	builtinFuncs map[string]ExternalFunc
 
+	// Built-ins that a bare name must not call; see RequireArguments.
+	needsArgs map[string]bool
+
 	// Limits and cancellation
 	maxCallDepth int             // Max nesting of script function calls
 	callDepth    int             // Current nesting of script function calls
@@ -564,7 +567,10 @@ func (i *Interpreter) evaluateExpression(expr Expression) (interface{}, error) {
 	case *BoolLiteral:
 		return e.Value, nil
 	case *Identifier:
-		return i.getVariable(e.Name)
+		if val, ok := i.lookupVariable(e.Name); ok {
+			return val, nil
+		}
+		return i.callBareName(e)
 	case *IndexExpr:
 		return i.evaluateIndexExpr(e)
 	case *BinaryExpr:
@@ -981,14 +987,25 @@ func (i *Interpreter) popScope() {
 	}
 }
 
-func (i *Interpreter) getVariable(name string) (interface{}, error) {
+func (i *Interpreter) lookupVariable(name string) (interface{}, bool) {
 	// Search from innermost scope outward
 	for j := len(i.scopes) - 1; j >= 0; j-- {
 		if val, ok := i.scopes[j][name]; ok {
-			return val, nil
+			return val, true
 		}
 	}
-	return nil, fmt.Errorf("undefined variable: %s", name)
+	return nil, false
+}
+
+func (i *Interpreter) getVariable(name string) (interface{}, error) {
+	if val, ok := i.lookupVariable(name); ok {
+		return val, nil
+	}
+	return nil, undefinedVariable(name)
+}
+
+func undefinedVariable(name string) error {
+	return fmt.Errorf("undefined variable: %s", name)
 }
 
 func (i *Interpreter) setVariable(name string, value interface{}) {

@@ -6,3 +6,7 @@
 - A new built-in takes priority over QBasic-style `name(i)` indexing of an
   array variable with the same name (`floor(i)` when `floor` is an array).
   `name[i]` is unaffected.
+- Calling a function as a whole statement without parentheses (`beep`). Left
+  out on purpose: contextual keywords rely on a bare identifier never being a
+  valid statement, and a misspelt keyword would turn from a syntax error into
+  a runtime one.

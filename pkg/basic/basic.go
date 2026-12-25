@@ -93,6 +93,10 @@ func (mb *MechBasic) RegisterStdLib() {
 		mb.interpreter.RegisterBuiltin(name, fn)
 	}
 	mb.interpreter.RegisterBuiltin("error", basic.RaiseError)
+
+	// These two accept empty parentheses, but as bare names they are far more
+	// likely a variable that was never set ("sum = sum + x", "print error").
+	mb.interpreter.RequireArguments("sum", "error")
 }
 
 // Validate checks code for syntax errors without running it.
@@ -148,7 +152,8 @@ func (mb *MechBasic) CallContext(ctx context.Context, funcName string, args ...a
 //   - a built-in such as push or sort called as a statement, which throws
 //     its result away;
 //   - a / whose two sides are certain to be whole numbers, which truncates;
-//   - an IF with a statement after THEN that also runs on to a later ENDIF.
+//   - an IF with a statement after THEN that also runs on to a later ENDIF;
+//   - a variable that hides a function the script calls without parentheses.
 func (mb *MechBasic) Lint(code string) ([]Warning, error) {
 	return mb.interpreter.Lint(code)
 }

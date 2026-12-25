@@ -24,14 +24,17 @@ func (w Warning) String() string {
 // a variable from the surrounding code. A FOR body has its own scope, so that
 // LET creates a second variable which vanishes when the loop ends, and the
 // outer variable keeps its old value. Nothing fails at runtime, which makes
-// the mistake hard to find. The other checks are in lint_checks.go.
+// the mistake hard to find. The other checks are in lint_checks.go and
+// lint_bare.go.
 func (i *Interpreter) Lint(code string) ([]Warning, error) {
 	cp, err := i.getOrParseProgram(code)
 	if err != nil {
 		return nil, err
 	}
 
-	l := &linter{interp: i, userFuncs: cp.userFuncs}
+	l := &linter{interp: i, userFuncs: cp.userFuncs, topUnit: newLintUnit()}
+	l.unit = l.topUnit
+	funcUnits := map[string]*lintUnit{}
 	// Top-level code and each function start with a scope of their own.
 	// Functions do not see each other's locals, and shadowing a global from
 	// inside a function is a documented, deliberate feature, so globals are
@@ -44,10 +47,16 @@ func (i *Interpreter) Lint(code string) ([]Warning, error) {
 			for _, param := range fn.Params {
 				scope.names[param] = fn.Line
 			}
+			l.unit = newLintUnit()
+			funcUnits[fn.Name] = l.unit
+			for _, param := range fn.Params {
+				l.creates(param, fn.Pos, scope)
+			}
 			l.block(fn.Body, scope)
 			everything = append(everything, fn.Body)
 		}
 	}
+	l.checkHiddenFunctions(funcUnits)
 
 	// A function can assign a global, so the top level is checked against
 	// every assignment in the script; a function only against its own.
@@ -98,6 +107,10 @@ type linter struct {
 	warnings  []Warning
 	interp    *Interpreter
 	userFuncs map[string]*FunctionStatement
+
+	// For the check in lint_bare.go.
+	unit    *lintUnit // the unit being walked
+	topUnit *lintUnit // the script's top level
 }
 
 func (l *linter) block(stmts []Statement, scope *lintScope) {
@@ -122,10 +135,19 @@ func (l *linter) declare(keyword, name string, pos Pos, scope *lintScope) {
 	}
 	if _, already := scope.names[name]; !already {
 		scope.names[name] = pos.Line
+		l.creates(name, pos, scope)
 	}
 }
 
 func (l *linter) statement(stmt Statement, scope *lintScope) {
+	// Expressions are read before the statement creates any variable. The one
+	// exception is the test at the bottom of a DO loop, handled below.
+	if loop, ok := stmt.(*DoLoopStatement); ok {
+		l.reads(scope, loop.PreCondition)
+	} else {
+		l.reads(scope, statementExprs(stmt)...)
+	}
+
 	switch s := stmt.(type) {
 	case *LetStatement:
 		l.declare("LET", s.Name, s.Pos, scope)
@@ -135,6 +157,7 @@ func (l *linter) statement(stmt Statement, scope *lintScope) {
 		// Plain assignment to an unknown name creates it in the current scope.
 		if s.Index == nil && !scope.visible(s.Name) {
 			scope.names[s.Name] = s.Line
+			l.creates(s.Name, s.Pos, scope)
 		}
 	case *IfStatement:
 		// IF, WHILE, DO and TRY bodies share the surrounding scope.
@@ -147,19 +170,23 @@ func (l *linter) statement(stmt Statement, scope *lintScope) {
 		l.block(s.Body, scope)
 	case *DoLoopStatement:
 		l.block(s.Body, scope)
+		l.reads(scope, s.PostCondition)
 	case *TryStatement:
 		l.block(s.Body, scope)
 		if s.ErrVar != "" {
 			if _, already := scope.names[s.ErrVar]; !already {
 				scope.names[s.ErrVar] = s.Line
+				l.creates(s.ErrVar, s.Pos, scope)
 			}
 		}
 		l.block(s.CatchBody, scope)
 	case *ForStatement:
 		inner := &lintScope{names: map[string]int{s.Variable: s.Line}, parent: scope, isLoop: true}
+		l.creates(s.Variable, s.Pos, inner)
 		l.block(s.Body, inner)
 	case *ForEachStatement:
 		inner := &lintScope{names: map[string]int{s.Variable: s.Line}, parent: scope, isLoop: true}
+		l.creates(s.Variable, s.Pos, inner)
 		l.block(s.Body, inner)
 	}
 }

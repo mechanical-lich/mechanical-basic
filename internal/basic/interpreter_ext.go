@@ -307,8 +307,9 @@ func (i *Interpreter) executeTryStatement(stmt *TryStatement) error {
 }
 
 func errorMessage(err error) string {
+	var bareCall *bareCallError
 	var scriptErr *ScriptError
-	if errors.As(err, &scriptErr) {
+	if !errors.As(err, &bareCall) && errors.As(err, &scriptErr) {
 		return scriptErr.Message
 	}
 	return plainMessage(err)
