@@ -12,7 +12,6 @@ package basic
 // lintUnit records how one unit of code, the top level or one function body,
 // uses the names of functions that can be called bare.
 type lintUnit struct {
-	funcCalls map[string]bool  // every function called by name, for reach
 	bareCalls map[string]bool  // names read where no variable is visible
 	hides     []*lintHidingVar // variables that share a function's name
 	hiding    map[string]*lintHidingVar
@@ -28,7 +27,6 @@ type lintHidingVar struct {
 
 func newLintUnit() *lintUnit {
 	return &lintUnit{
-		funcCalls: map[string]bool{},
 		bareCalls: map[string]bool{},
 		hiding:    map[string]*lintHidingVar{},
 	}
@@ -49,19 +47,14 @@ func (l *linter) callableBare(name string) bool {
 func (l *linter) reads(scope *lintScope, exprs ...Expression) {
 	for _, root := range exprs {
 		walkExpr(root, func(expr Expression) {
-			switch e := expr.(type) {
-			case *CallExpr:
-				l.unit.funcCalls[e.Name] = true
-			case *Identifier:
-				if !l.callableBare(e.Name) {
-					return
-				}
-				if !scope.visible(e.Name) {
-					l.unit.bareCalls[e.Name] = true
-					l.unit.funcCalls[e.Name] = true
-				} else if v := l.unit.hiding[e.Name]; v != nil {
-					v.readBelow = true
-				}
+			e, ok := expr.(*Identifier)
+			if !ok || !l.callableBare(e.Name) {
+				return
+			}
+			if !scope.visible(e.Name) {
+				l.unit.bareCalls[e.Name] = true
+			} else if v := l.unit.hiding[e.Name]; v != nil {
+				v.readBelow = true
 			}
 		})
 	}
@@ -91,7 +84,8 @@ func (l *linter) checkHiddenFunctions(funcUnits map[string]*lintUnit) {
 		}
 	}
 
-	// A function reads the script's global of that name, if there is one.
+	// A function reads the script's global of that name, if there is one. It
+	// never sees a variable of the code that calls it.
 	for _, unit := range funcUnits {
 		for name := range unit.bareCalls {
 			if v := globals[name]; v != nil {
@@ -109,15 +103,6 @@ func (l *linter) checkHiddenFunctions(funcUnits map[string]*lintUnit) {
 				l.warn(v.pos, "%[1]s is also a function, which this script calls above without parentheses. "+
 					"From here on %[1]s means this variable and no longer calls the function. "+
 					"Give the variable another name, or write %[1]s() where the function is meant", v.name)
-				continue
-			}
-			if v.global {
-				continue // functions that read this name read this variable
-			}
-			if reader := findBareCaller(unit, v.name, funcUnits); reader != "" {
-				l.warn(v.pos, "%[1]s is also a function, which %[2]s calls without parentheses. A function sees the "+
-					"variables of the code that calls it, so when %[2]s is called from here its %[1]s reads this "+
-					"variable instead. Give the variable another name, or write %[1]s() in %[2]s", v.name, reader)
 			}
 		}
 	}
@@ -125,28 +110,4 @@ func (l *linter) checkHiddenFunctions(funcUnits map[string]*lintUnit) {
 	for _, unit := range funcUnits {
 		check(unit)
 	}
-}
-
-// findBareCaller looks through the functions reachable from unit for one that
-// calls name without parentheses, and returns the alphabetically first.
-func findBareCaller(unit *lintUnit, name string, funcUnits map[string]*lintUnit) string {
-	found := ""
-	seen := map[*lintUnit]bool{unit: true}
-	queue := []*lintUnit{unit}
-	for len(queue) > 0 {
-		next := queue[0]
-		queue = queue[1:]
-		for called := range next.funcCalls {
-			callee := funcUnits[called]
-			if callee == nil || seen[callee] {
-				continue
-			}
-			seen[callee] = true
-			queue = append(queue, callee)
-			if callee.bareCalls[name] && (found == "" || called < found) {
-				found = called
-			}
-		}
-	}
-	return found
 }

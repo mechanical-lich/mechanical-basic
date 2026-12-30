@@ -271,6 +271,10 @@ testScope()
 print globalVar             # Still 100
 ```
 
+A function sees its own variables and the globals. It does not see the
+variables of the code that called it, including the variable of a `FOR` loop
+the call is made from. Pass those as arguments.
+
 ## Debug Output
 
 Use `print` to output to the terminal console or configured logger:

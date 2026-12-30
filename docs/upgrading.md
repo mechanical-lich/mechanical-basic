@@ -6,6 +6,48 @@ nav_order: 6
 
 # Upgrading
 
+## From v1.6.0 or earlier
+
+### Required: check functions that use their caller's variables
+
+A function now sees its own variables and the globals, and nothing else.
+Before, it could also read and assign the variables of whatever code called
+it, including the variables of a `FOR` loop the call was made from.
+
+```basic
+function show()
+    print score          ' before: 10
+                         ' now: error, undefined variable: score
+endfunction
+
+function play()
+    let score = 10
+    show()
+endfunction
+
+play()
+```
+
+- **Reading** a caller's variable now stops with `undefined variable: name`,
+  or calls the function `name` if there is one that takes no arguments. If
+  there is also a global of that name, the function now reads the global.
+- **Assigning** a caller's variable no longer changes it, with no error. The
+  function gets a variable of its own, or assigns the global if there is one.
+- **Loops at the top level** count as calling code. A function no longer sees
+  the loop variable, or anything created inside the loop's body.
+
+**What to do before updating.** Pass the value as an argument and return the
+result, or make the variable a global by creating it at the top level, outside
+any `FOR` loop. Both work the same before and after the update.
+
+### Worth knowing
+
+- **Large whole numbers.** `<`, `>`, `<=` and `>=` between two whole numbers
+  are now exact. Beyond about 9 quadrillion (2^53), neighbouring numbers used
+  to compare as equal.
+- **`Lint`** no longer warns that a variable hides a function from the
+  functions called while it exists, because it no longer does.
+
 ## From v1.5.0 or earlier
 
 Nothing is required, and no script behaves differently. `Lint` now warns about

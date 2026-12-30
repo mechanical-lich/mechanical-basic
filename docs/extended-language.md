@@ -78,8 +78,9 @@ script, built-in), and called with no arguments, each time the expression is
 evaluated.
 
 **Variables always win.** After `let rnd = 5`, `rnd` is `5` and only `rnd()`
-is a random number. That includes a global, and a variable of the function
-that called this one. `Lint` warns when a script uses a name both ways.
+is a random number. Inside a function that includes a global `rnd`, but not a
+variable of the function that called it. `Lint` warns when a script uses a
+name both ways.
 
 A function that needs arguments has to be called with them, and the error says
 so: `area is a function that needs 2 arguments: call it as area(w, h)`. When a
@@ -333,7 +334,7 @@ thing:
 | Result of a built-in thrown away | `push(arr, x)` on its own line | `push`, `sort`, `replace`, `trim` and the rest return a new value and change nothing. Write `arr = push(arr, x)`. |
 | Division that may drop its fraction | `total / count`, `percent / 100` | Two whole numbers give a whole number. Write `float(total) / count` or `percent / 100.0`, or `int(total / count)` if that is what you want. See *Whole-number division* above. |
 | `IF` with a statement after `THEN` and a later `ENDIF` | `if x then y = 1` ... `endif` | Valid, but if the first line was meant as a single-line `IF` the `ENDIF` pulls every line in between into it. |
-| Variable that hides a function | `x = rnd` and later `let rnd = 5`, `print rnd` | Once the variable exists, the bare name means the variable. Also reported when a function calls `rnd` bare and is itself called from code with a variable `rnd`, which it can see. Rename the variable or write `rnd()`. |
+| Variable that hides a function | `x = rnd` and later `let rnd = 5`, `print rnd` | Once the variable exists, the bare name means the variable. Rename the variable or write `rnd()`. |
 
 The checks on built-ins only apply to the built-in functions themselves: a host or script
 function named `push` is not second-guessed. Warnings are advice, not errors;

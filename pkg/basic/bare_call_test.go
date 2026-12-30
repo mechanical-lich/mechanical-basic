@@ -346,12 +346,18 @@ func TestLintVariableHidesBareFunction(t *testing.T) {
 	expectLint(t, "print rnd\nlet rnd = 5\nfunction f()\n return rnd\nendfunction", 2, "rnd is also a function")
 
 	// A callee does not see its caller's variables, so rnd in pick stays a
-	// function. The lint warning below still assumes it does.
+	// function and there is nothing to warn about.
 	pick := "function pick(list)\n return list[int(rnd * len(list))]\nendfunction\n"
 	expect(t, pick+"function go()\n let rnd = 3\n return pick([5, 6, 7])\nendfunction\nprint go() >= 5", true)
-	expectLint(t, pick+"function go()\n let rnd = 1\n return pick([5, 6, 7])\nendfunction\nprint go()", 5, "pick calls without parentheses", "rnd() in pick")
-	expectLint(t, pick+"function via(l)\n return pick(l)\nendfunction\nfunction go(rnd)\n return via([rnd])\nendfunction", 7, "pick")
-	expectLint(t, pick+"for rnd = 1 to 3\n print pick([1])\nnext", 4, "pick")
+	for _, code := range []string{
+		"function go()\n let rnd = 1\n return pick([5, 6, 7])\nendfunction\nprint go()",
+		"function via(l)\n return pick(l)\nendfunction\nfunction go(rnd)\n return via([rnd])\nendfunction",
+		"for rnd = 1 to 3\n print pick([1])\nnext",
+	} {
+		if got := lintLines(t, pick+code); len(got) != 0 {
+			t.Errorf("unexpected warnings on lines %v for:\n%s", got, pick+code)
+		}
+	}
 }
 
 func TestLintQuietAboutHarmlessSharedNames(t *testing.T) {
