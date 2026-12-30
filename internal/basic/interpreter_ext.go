@@ -381,6 +381,15 @@ func (i *Interpreter) executeImportStatement(stmt *ImportStatement) error {
 // -----------------------------------------------------------------------------
 
 func (i *Interpreter) modValues(left, right interface{}) (interface{}, error) {
+	if li, ok := left.(int); ok {
+		if ri, ok := right.(int); ok {
+			if ri == 0 {
+				return nil, fmt.Errorf("division by zero")
+			}
+			return li % ri, nil
+		}
+	}
+
 	lf, lok := i.toFloat64(left)
 	rf, rok := i.toFloat64(right)
 	if !lok || !rok {
@@ -388,11 +397,6 @@ func (i *Interpreter) modValues(left, right interface{}) (interface{}, error) {
 	}
 	if rf == 0 {
 		return nil, fmt.Errorf("division by zero")
-	}
-	if li, ok := left.(int); ok {
-		if ri, ok := right.(int); ok {
-			return li % ri, nil
-		}
 	}
 	return math.Mod(lf, rf), nil
 }

@@ -1,6 +1,7 @@
 package basic
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -785,6 +786,12 @@ func (i *Interpreter) callUserFunction(fn *FunctionStatement, args []interface{}
 // -----------------------------------------------------------------------------
 
 func (i *Interpreter) addValues(left, right interface{}) (interface{}, error) {
+	if li, ok := left.(int); ok {
+		if ri, ok := right.(int); ok {
+			return li + ri, nil
+		}
+	}
+
 	// String concatenation
 	if ls, ok := left.(string); ok {
 		return ls + i.toString(right), nil
@@ -800,49 +807,51 @@ func (i *Interpreter) addValues(left, right interface{}) (interface{}, error) {
 		return nil, fmt.Errorf("cannot add %T and %T", left, right)
 	}
 
-	// If both are ints, return int
-	if li, ok := left.(int); ok {
-		if ri, ok := right.(int); ok {
-			return li + ri, nil
-		}
-	}
-
 	return lf + rf, nil
 }
 
 func (i *Interpreter) subtractValues(left, right interface{}) (interface{}, error) {
-	lf, lok := i.toFloat64(left)
-	rf, rok := i.toFloat64(right)
-	if !lok || !rok {
-		return nil, fmt.Errorf("cannot subtract %T from %T", right, left)
-	}
-
 	if li, ok := left.(int); ok {
 		if ri, ok := right.(int); ok {
 			return li - ri, nil
 		}
 	}
 
+	lf, lok := i.toFloat64(left)
+	rf, rok := i.toFloat64(right)
+	if !lok || !rok {
+		return nil, fmt.Errorf("cannot subtract %T from %T", right, left)
+	}
+
 	return lf - rf, nil
 }
 
 func (i *Interpreter) multiplyValues(left, right interface{}) (interface{}, error) {
-	lf, lok := i.toFloat64(left)
-	rf, rok := i.toFloat64(right)
-	if !lok || !rok {
-		return nil, fmt.Errorf("cannot multiply %T and %T", left, right)
-	}
-
 	if li, ok := left.(int); ok {
 		if ri, ok := right.(int); ok {
 			return li * ri, nil
 		}
 	}
 
+	lf, lok := i.toFloat64(left)
+	rf, rok := i.toFloat64(right)
+	if !lok || !rok {
+		return nil, fmt.Errorf("cannot multiply %T and %T", left, right)
+	}
+
 	return lf * rf, nil
 }
 
 func (i *Interpreter) divideValues(left, right interface{}) (interface{}, error) {
+	if li, ok := left.(int); ok {
+		if ri, ok := right.(int); ok {
+			if ri == 0 {
+				return nil, fmt.Errorf("division by zero")
+			}
+			return li / ri, nil
+		}
+	}
+
 	lf, lok := i.toFloat64(left)
 	rf, rok := i.toFloat64(right)
 	if !lok || !rok {
@@ -851,12 +860,6 @@ func (i *Interpreter) divideValues(left, right interface{}) (interface{}, error)
 
 	if rf == 0 {
 		return nil, fmt.Errorf("division by zero")
-	}
-
-	if li, ok := left.(int); ok {
-		if ri, ok := right.(int); ok {
-			return li / ri, nil
-		}
 	}
 
 	return lf / rf, nil
@@ -892,6 +895,12 @@ func (i *Interpreter) equalValues(left, right interface{}) bool {
 }
 
 func (i *Interpreter) compareValues(left, right interface{}) int {
+	if li, ok := left.(int); ok {
+		if ri, ok := right.(int); ok {
+			return cmp.Compare(li, ri)
+		}
+	}
+
 	lf, lok := i.toFloat64(left)
 	rf, rok := i.toFloat64(right)
 
