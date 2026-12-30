@@ -145,13 +145,14 @@ func (mb *MechBasic) CallContext(ctx context.Context, funcName string, args ...a
 
 // Lint checks code for likely mistakes without running it. A syntax error is
 // returned as the error. Every warning is about code that runs without an
-// error and quietly does the wrong thing:
+// error and may quietly do the wrong thing:
 //
 //   - a LET or DIM inside a FOR loop that re-declares a variable from the
 //     surrounding code (the loop gets its own copy);
 //   - a built-in such as push or sort called as a statement, which throws
 //     its result away;
-//   - a / whose two sides are certain to be whole numbers, which truncates;
+//   - a / with no visibly decimal side, which drops the fraction when both
+//     sides turn out to be whole numbers;
 //   - an IF with a statement after THEN that also runs on to a later ENDIF;
 //   - a variable that hides a function the script calls without parentheses.
 func (mb *MechBasic) Lint(code string) ([]Warning, error) {

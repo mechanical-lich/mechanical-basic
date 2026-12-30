@@ -24,8 +24,8 @@ func (w Warning) String() string {
 // a variable from the surrounding code. A FOR body has its own scope, so that
 // LET creates a second variable which vanishes when the loop ends, and the
 // outer variable keeps its old value. Nothing fails at runtime, which makes
-// the mistake hard to find. The other checks are in lint_checks.go and
-// lint_bare.go.
+// the mistake hard to find. The other checks are in lint_checks.go,
+// lint_division.go and lint_bare.go.
 func (i *Interpreter) Lint(code string) ([]Warning, error) {
 	cp, err := i.getOrParseProgram(code)
 	if err != nil {
@@ -40,7 +40,7 @@ func (i *Interpreter) Lint(code string) ([]Warning, error) {
 	// inside a function is a documented, deliberate feature, so globals are
 	// not carried into function bodies.
 	l.block(cp.topLevel, &lintScope{names: map[string]int{}})
-	everything := [][]Statement{cp.topLevel}
+	var funcs []*FunctionStatement
 	for _, stmt := range cp.program.Statements {
 		if fn, ok := stmt.(*FunctionStatement); ok {
 			scope := &lintScope{names: map[string]int{}}
@@ -53,19 +53,16 @@ func (i *Interpreter) Lint(code string) ([]Warning, error) {
 				l.creates(param, fn.Pos, scope)
 			}
 			l.block(fn.Body, scope)
-			everything = append(everything, fn.Body)
+			funcs = append(funcs, fn)
 		}
 	}
 	l.checkHiddenFunctions(funcUnits)
 
-	// A function can assign a global, so the top level is checked against
-	// every assignment in the script; a function only against its own.
-	l.checkUnit(cp.topLevel, everything, nil)
-	for _, stmt := range cp.program.Statements {
-		if fn, ok := stmt.(*FunctionStatement); ok {
-			l.checkUnit(fn.Body, [][]Statement{fn.Body}, fn.Params)
-		}
+	l.checkStatements(cp.topLevel)
+	for _, fn := range funcs {
+		l.checkStatements(fn.Body)
 	}
+	l.checkDivisions(cp.topLevel, funcs)
 
 	sort.SliceStable(l.warnings, func(a, b int) bool {
 		if l.warnings[a].Line != l.warnings[b].Line {

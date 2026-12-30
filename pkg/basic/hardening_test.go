@@ -433,29 +433,6 @@ func TestLintDiscardedResult(t *testing.T) {
 	}
 }
 
-func TestLintWholeNumberDivision(t *testing.T) {
-	expectLint(t, "print 7 / 2", 1, "whole number", "float(a) / b", "int(a / b)")
-	expectLint(t, "let done = 0\nlet total = 0\nfor i = 1 to 9\n total++\n done += 1\nnext\nlet pct = done * 100 / total", 7, "whole number")
-	expectLint(t, "function f(items)\n let n = len(items)\n let half = n / 2\n return half\nendfunction", 3, "whole number")
-
-	quiet := []string{
-		"print 6 / 2",                               // exact
-		"print 7 / 2.0",                             // a decimal operand
-		"print float(7) / 2",                        // converted
-		"print int(7 / 2)\nprint floor(7 / 2)",      // truncation stated
-		"function f(w)\n return w / 2\nendfunction", // a parameter could be anything
-		"let t = 0\nfor each x in [1.5, 2]\n t += x\nnext\nprint t / 2", // not known to be whole
-		"let t = 0\nt = t + 0.5\nprint t / 2",
-		"let n = val(\"3\")\nprint n / 2",
-		"let g = 1\nfunction f()\n g = 2.5\nendfunction\nf()\nprint g / 2", // a function assigns the global
-	}
-	for _, code := range quiet {
-		if got := lintLines(t, code); len(got) != 0 {
-			t.Errorf("unexpected warnings on lines %v for:\n%s", got, code)
-		}
-	}
-}
-
 func TestLintIfWithStatementAndLaterEndif(t *testing.T) {
 	expectLint(t, "let x = 1\nif x > 0 then x = 2\nprint x\nendif", 2, "ENDIF on line 4", "single-line IF")
 

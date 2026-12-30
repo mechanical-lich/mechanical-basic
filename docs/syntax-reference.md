@@ -294,6 +294,10 @@ let result = 2 + 3 * 4      # 14 (not 20)
 let result = (2 + 3) * 4    # 20
 ```
 
+Dividing two whole numbers gives a whole number, so `7 / 2` is `3`. Write
+`float(total) / count` or `percent / 100.0` to keep the fraction. See
+[Whole-number division](extended-language.md#whole-number-division).
+
 ## Comparison Operators
 
 ```basic

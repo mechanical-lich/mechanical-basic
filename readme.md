@@ -144,3 +144,5 @@ Comments:
 
 ## Extended language
 While/do loops, `FOR ... STEP`, `FOR EACH`, maps and array literals, JSON, string functions, `TRY`/`CATCH`, `IMPORT`, and host-side limits and cancellation are documented in [docs/extended-language.md](docs/extended-language.md). They are additive, with one exception: `and` / `or` now short-circuit. **Read [docs/upgrading.md](docs/upgrading.md) before updating from v1.3.1 or earlier.**
+
+Dividing two whole numbers gives a whole number: `7 / 2` is `3`. Write `float(total) / count` or `percent / 100.0` to keep the fraction. `Lint` warns about divisions that may drop it.

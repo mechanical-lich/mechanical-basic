@@ -18,12 +18,6 @@ var pureBuiltins = map[string]bool{
 	"ceil": true, "float": true, "sort": true, "sort_by": true, "reverse": true, "slice": true,
 }
 
-// wholeBuiltins are built-ins whose result is always a whole number.
-var wholeBuiltins = map[string]bool{"len": true, "instr": true, "asc": true, "floor": true, "ceil": true}
-
-// truncatingCalls make a whole-number division deliberate: int(a / b).
-var truncatingCalls = map[string]bool{"int": true, "floor": true, "ceil": true, "round": true}
-
 func (l *linter) warn(pos Pos, format string, args ...interface{}) {
 	l.warnings = append(l.warnings, Warning{Line: pos.Line, Column: pos.Column, Message: fmt.Sprintf(format, args...)})
 }
@@ -152,34 +146,11 @@ func walkStatements(block []Statement, visit func(Statement)) {
 // The checks
 // -----------------------------------------------------------------------------
 
-// checkUnit runs the checks over one unit of code: the top level, or one
-// function body. assigned is every statement that may assign the unit's
-// variables (for the top level that includes the functions, which can assign
-// globals).
-func (l *linter) checkUnit(body []Statement, assigned [][]Statement, params []string) {
-	whole := l.wholeVariables(assigned, params)
-
+// checkStatements runs the checks that look at one statement at a time.
+func (l *linter) checkStatements(body []Statement) {
 	walkStatements(body, func(stmt Statement) {
 		l.checkDiscardedResult(stmt)
 		l.checkTrailingEndIf(stmt)
-
-		deliberate := map[*BinaryExpr]bool{}
-		for _, root := range statementExprs(stmt) {
-			walkExpr(root, func(expr Expression) {
-				switch e := expr.(type) {
-				case *CallExpr:
-					if truncatingCalls[e.Name] && len(e.Args) > 0 {
-						if div, ok := e.Args[0].(*BinaryExpr); ok {
-							deliberate[div] = true
-						}
-					}
-				case *BinaryExpr:
-					if e.Operator == TOKEN_SLASH && !deliberate[e] {
-						l.checkWholeDivision(e, whole)
-					}
-				}
-			})
-		}
 	})
 }
 
@@ -217,100 +188,4 @@ func (l *linter) checkTrailingEndIf(stmt Statement) {
 	l.warn(s.Pos, "this IF has a statement after THEN and is also closed by the ENDIF on line %d, so every line "+
 		"up to there is part of it. For a single-line IF, remove that ENDIF; for a block, start the statements on the next line",
 		s.endLine)
-}
-
-// checkWholeDivision flags a / b where both sides are known to be whole
-// numbers: the result is truncated.
-func (l *linter) checkWholeDivision(e *BinaryExpr, whole map[string]bool) {
-	if !l.isWhole(e.Left, whole) || !l.isWhole(e.Right, whole) {
-		return
-	}
-	left, leftLit := e.Left.(*IntLiteral)
-	right, rightLit := e.Right.(*IntLiteral)
-	if leftLit && rightLit && right.Value != 0 && left.Value%right.Value == 0 {
-		return
-	}
-	l.warn(e.Pos, "both sides of this / are whole numbers, so the result is cut down to a whole number (7 / 2 is 3). "+
-		"To keep the fraction make one side a decimal, as in float(a) / b or a / 2.0; "+
-		"to say the whole-number result is intended, write int(a / b)")
-}
-
-// isWhole reports whether expr is certain to be a whole number.
-func (l *linter) isWhole(expr Expression, whole map[string]bool) bool {
-	switch e := expr.(type) {
-	case *IntLiteral:
-		return true
-	case *Identifier:
-		return whole[e.Name]
-	case *UnaryExpr:
-		return e.Operator == TOKEN_MINUS && l.isWhole(e.Operand, whole)
-	case *BinaryExpr:
-		switch e.Operator {
-		case TOKEN_PLUS, TOKEN_MINUS, TOKEN_STAR, TOKEN_SLASH, TOKEN_MOD:
-			return l.isWhole(e.Left, whole) && l.isWhole(e.Right, whole)
-		}
-	case *CallExpr:
-		return wholeBuiltins[e.Name] && l.isBuiltin(e.Name)
-	}
-	return false
-}
-
-// wholeVariables works out which variables only ever hold whole numbers:
-// those whose every assignment is a whole-number expression. Parameters, and
-// anything assigned from a function or an element, are not assumed whole.
-func (l *linter) wholeVariables(assigned [][]Statement, params []string) map[string]bool {
-	type assignment struct {
-		name  string
-		value Expression // nil when the assignment keeps the variable whole
-	}
-	var assignments []assignment
-	never := map[string]bool{}
-	for _, param := range params {
-		never[param] = true
-	}
-	for _, block := range assigned {
-		walkStatements(block, func(stmt Statement) {
-			switch s := stmt.(type) {
-			case *LetStatement:
-				assignments = append(assignments, assignment{s.Name, s.Value})
-			case *AssignStatement:
-				if s.Index != nil {
-					never[s.Name] = true // a collection
-				} else {
-					assignments = append(assignments, assignment{s.Name, s.Value})
-				}
-			case *DimStatement:
-				never[s.Name] = true
-			case *ForStatement:
-				assignments = append(assignments, assignment{s.Variable, nil})
-			case *ForEachStatement:
-				never[s.Variable] = true
-			case *TryStatement:
-				if s.ErrVar != "" {
-					never[s.ErrVar] = true
-				}
-			case *FunctionStatement:
-				for _, param := range s.Params {
-					never[param] = true
-				}
-			}
-		})
-	}
-
-	// Start by assuming every assigned variable is whole, then drop any with
-	// an assignment that is not, until nothing changes.
-	whole := map[string]bool{}
-	for _, a := range assignments {
-		whole[a.name] = !never[a.name]
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, a := range assignments {
-			if whole[a.name] && a.value != nil && !l.isWhole(a.value, whole) {
-				whole[a.name] = false
-				changed = true
-			}
-		}
-	}
-	return whole
 }

@@ -6,6 +6,15 @@ nav_order: 6
 
 # Upgrading
 
+## From v1.5.0 or earlier
+
+Nothing is required, and no script behaves differently. `Lint` now warns about
+every division that may drop its fraction, such as `total / count`, where it
+used to warn only when both sides were certain to be whole numbers. It also no
+longer accepts `round(a / b)` and `ceil(a / b)` as deliberate. A host that
+treats warnings as failures may see new ones: see
+[Whole-number division](extended-language.md#whole-number-division).
+
 ## From v1.4.2 or earlier
 
 Nothing is required. A function can now be called without parentheses when it

@@ -167,8 +167,34 @@ print avg(values)        ' avg() always keeps the fraction
 print int(total / n)     ' says the whole-number result is intended
 ```
 
-`Lint` warns when both sides of a `/` are certain to be whole numbers and the
-division is not wrapped in `int`, `floor`, `ceil` or `round`.
+Whether a number is whole depends on the data, not on the code: `val("7")`, a
+`7` in JSON, a count and a `sum` of whole numbers are whole; `val("7.5")` is
+not. So `total / count` and `percent / 100` can work in a test and drop the
+fraction later. The two safe spellings are:
+
+- `float(total) / count` when dividing by a variable;
+- `percent / 100.0` when dividing by a constant.
+
+Fix the division itself. `round(a / b, 2)` and `a / b * 100.0` are too late:
+the fraction is already gone.
+
+`Lint` warns about a `/` when neither side is visibly decimal:
+
+```
+total / count drops the fraction when both are whole numbers. Write float(total) / count to keep it, or int(total / count) if you want a whole number
+```
+
+A side is visibly decimal when it is a literal with a decimal point, a call to
+`float`, `avg`, `round(x, digits)` or a math function other than `int` (`sqr`,
+`abs`, `pow`, `sin`, ...), arithmetic with such a value in it, or a variable or
+collection that is only ever given such values (a starting `0` is allowed).
+
+It stays quiet where a whole number is asked for or makes no difference:
+directly inside `int(...)` or `floor(...)`; in an array index, a `FOR` bound, a
+`DIM` size or a position for `mid`, `left`, `right`, `slice` or `get`; in
+`n / 10 * 10` and `n / 10 mod 10`; and for literals that divide exactly, as in
+`6 / 2`. `ceil(a / b)` and `round(a / b)` do get a warning, because they
+receive a number that has already been cut down: `ceil(7 / 2)` is `3`.
 
 ## Maps and array literals
 
@@ -298,14 +324,14 @@ function should check `len(args)` and return an error when it is given too
 few. The error a script author sees includes that message.
 
 `Lint(code)` reports likely mistakes without running the script. Everything
-it flags is valid code that runs without an error and quietly does the wrong
+it flags is valid code that runs without an error and may quietly do the wrong
 thing:
 
 | Warning | Example | Why |
 |---|---|---|
 | `LET` or `DIM` in a `FOR` loop re-declares an outer variable | `let total = total + x` inside the loop | A `FOR` body has its own scope, so the outer variable is left unchanged. Assign without `LET`. (`WHILE`, `DO` and `IF` bodies share the surrounding scope.) |
 | Result of a built-in thrown away | `push(arr, x)` on its own line | `push`, `sort`, `replace`, `trim` and the rest return a new value and change nothing. Write `arr = push(arr, x)`. |
-| Whole-number division | `done * 100 / total` with two counters | The result is truncated. See *Whole-number division* above. |
+| Division that may drop its fraction | `total / count`, `percent / 100` | Two whole numbers give a whole number. Write `float(total) / count` or `percent / 100.0`, or `int(total / count)` if that is what you want. See *Whole-number division* above. |
 | `IF` with a statement after `THEN` and a later `ENDIF` | `if x then y = 1` ... `endif` | Valid, but if the first line was meant as a single-line `IF` the `ENDIF` pulls every line in between into it. |
 | Variable that hides a function | `x = rnd` and later `let rnd = 5`, `print rnd` | Once the variable exists, the bare name means the variable. Also reported when a function calls `rnd` bare and is itself called from code with a variable `rnd`, which it can see. Rename the variable or write `rnd()`. |
 
