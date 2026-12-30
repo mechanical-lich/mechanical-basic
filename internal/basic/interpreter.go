@@ -3,7 +3,6 @@ package basic
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +58,7 @@ type Interpreter struct {
 	localScope map[string]interface{}
 	scopeStack []map[string]interface{}
 
-	// AST cache keyed by code hash (stores precomputed split alongside the AST)
+	// AST cache keyed by source code (stores precomputed split alongside the AST)
 	astCache map[string]*cachedProgram
 
 	// Configuration
@@ -220,9 +219,7 @@ func (i *Interpreter) Validate(code string) error {
 
 // getOrParseProgram returns a cached program or parses, splits, and caches the code.
 func (i *Interpreter) getOrParseProgram(code string) (*cachedProgram, error) {
-	hash := i.hashCode(code)
-
-	if cp, ok := i.astCache[hash]; ok {
+	if cp, ok := i.astCache[code]; ok {
 		return cp, nil
 	}
 
@@ -251,14 +248,8 @@ func (i *Interpreter) getOrParseProgram(code string) (*cachedProgram, error) {
 	}
 
 	cp := &cachedProgram{program: prog, userFuncs: userFuncs, topLevel: topLevel}
-	i.astCache[hash] = cp
+	i.astCache[code] = cp
 	return cp, nil
-}
-
-func (i *Interpreter) hashCode(code string) string {
-	h := fnv.New64a()
-	h.Write([]byte(code))
-	return strconv.FormatUint(h.Sum64(), 16)
 }
 
 // executeProgram runs the program using the precomputed cached split.
