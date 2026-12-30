@@ -135,3 +135,30 @@ func BenchmarkCall(b *testing.B) {
 		}
 	}
 }
+
+var benchDeepRecursionProgram = `
+LET counter = 0
+FUNCTION countdown(n)
+    counter = counter + 1
+    IF n <= 0 THEN
+        RETURN counter
+    ENDIF
+    RETURN countdown(n - 1)
+ENDFUNCTION
+`
+
+// BenchmarkDeepRecursionGlobal reads and writes a global from every level of a
+// 500-deep recursion. The cost of each access must not grow with call depth.
+func BenchmarkDeepRecursionGlobal(b *testing.B) {
+	b.ReportAllocs()
+	interp := basic.NewInterpreter()
+	if err := interp.Load(benchDeepRecursionProgram); err != nil {
+		b.Fatalf("load error: %v", err)
+	}
+	b.ResetTimer()
+	for n := 0; n < b.N; n++ {
+		if _, err := interp.Call("countdown", 500); err != nil {
+			b.Fatalf("call error: %v", err)
+		}
+	}
+}

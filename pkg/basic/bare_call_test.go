@@ -345,9 +345,10 @@ func TestLintVariableHidesBareFunction(t *testing.T) {
 	expectLint(t, "function die()\n return 6\nendfunction\nlet a = die\nlet die = a\nprint die", 5, "die is also a function")
 	expectLint(t, "print rnd\nlet rnd = 5\nfunction f()\n return rnd\nendfunction", 2, "rnd is also a function")
 
-	// A callee sees its caller's variables.
+	// A callee does not see its caller's variables, so rnd in pick stays a
+	// function. The lint warning below still assumes it does.
 	pick := "function pick(list)\n return list[int(rnd * len(list))]\nendfunction\n"
-	expect(t, pick+"function go()\n let rnd = 0\n return pick([5, 6, 7])\nendfunction\nprint go()", 5)
+	expect(t, pick+"function go()\n let rnd = 3\n return pick([5, 6, 7])\nendfunction\nprint go() >= 5", true)
 	expectLint(t, pick+"function go()\n let rnd = 1\n return pick([5, 6, 7])\nendfunction\nprint go()", 5, "pick calls without parentheses", "rnd() in pick")
 	expectLint(t, pick+"function via(l)\n return pick(l)\nendfunction\nfunction go(rnd)\n return via([rnd])\nendfunction", 7, "pick")
 	expectLint(t, pick+"for rnd = 1 to 3\n print pick([1])\nnext", 4, "pick")

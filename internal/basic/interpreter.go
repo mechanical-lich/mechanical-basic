@@ -47,6 +47,13 @@ type Interpreter struct {
 	// Variable scopes (stack for function calls)
 	scopes []map[string]interface{}
 
+	// Which parts of scopes the running code can see: its own frame,
+	// scopes[frameBase:], and the globals, scopes[:globalDepth]. Anything in
+	// between belongs to functions further up the call chain, or to loops
+	// that top-level code has open. In top-level code frameBase is 0.
+	frameBase   int
+	globalDepth int
+
 	// Preallocated local scope and scope stack — reused on every Call() to avoid
 	// allocating a new map and slice each invocation.
 	localScope map[string]interface{}
@@ -97,6 +104,7 @@ func NewInterpreter() *Interpreter {
 		localScope:    localScope,
 		scopeStack:    scopeStack,
 		scopes:        scopeStack,
+		globalDepth:   len(scopeStack),
 		astCache:      make(map[string]*cachedProgram),
 		builtinFuncs:  make(map[string]ExternalFunc),
 		maxCallDepth:  MaxCallDepth,
@@ -150,6 +158,7 @@ func (i *Interpreter) Load(code string) error {
 	if len(cp.topLevel) > 0 {
 		i.resetRunState()
 		i.scopes = []map[string]interface{}{i.globalScope}
+		i.frameBase, i.globalDepth = 0, 1
 
 		for _, stmt := range cp.topLevel {
 			if err := i.executeStatement(stmt); err != nil {
@@ -182,6 +191,7 @@ func (i *Interpreter) Call(funcName string, args ...interface{}) (interface{}, e
 	// Reuse the preallocated local scope — clear it then wire into scope stack.
 	clear(i.localScope)
 	i.scopes = i.scopeStack
+	i.frameBase, i.globalDepth = 1, 1
 
 	// Bind parameters to the local scope (top of stack)
 	for idx, param := range fn.Params {
@@ -256,6 +266,16 @@ func (i *Interpreter) executeProgram(cp *cachedProgram) error {
 	i.resetRunState()
 	i.userFuncs = cp.userFuncs
 	i.funcsShared = true
+
+	// Top-level code runs on whatever scopes are open now, so those are its
+	// globals. Restore the previous view afterwards: a host function may run a
+	// script on the interpreter that is calling it.
+	oldBase, oldGlobals := i.frameBase, i.globalDepth
+	i.frameBase, i.globalDepth = 0, len(i.scopes)
+	defer func() {
+		i.restoreFrame(oldBase)
+		i.globalDepth = oldGlobals
+	}()
 
 	for _, stmt := range cp.topLevel {
 		if err := i.executeStatement(stmt); err != nil {
@@ -730,9 +750,15 @@ func (i *Interpreter) callUserFunction(fn *FunctionStatement, args []interface{}
 		return nil, err
 	}
 
-	// Push new scope for function
+	// Push new scope for function, as the base of a new frame. The defer also
+	// runs when the body fails, so a CATCH further up sees its own frame.
+	oldBase := i.frameBase
+	i.frameBase = len(i.scopes)
 	i.pushScope()
-	defer i.popScope()
+	defer func() {
+		i.popScope()
+		i.restoreFrame(oldBase)
+	}()
 
 	// Bind parameters
 	for idx, param := range fn.Params {
@@ -987,10 +1013,25 @@ func (i *Interpreter) popScope() {
 	}
 }
 
+// restoreFrame makes base the current frame again. If a host function used
+// Call or Load on this interpreter in the meantime, the scope stack was
+// replaced by a shorter one; the frame then starts at the top of what is left.
+func (i *Interpreter) restoreFrame(base int) {
+	i.frameBase = min(base, len(i.scopes)-1)
+}
+
+// lookupVariable searches the current frame from the innermost scope outward,
+// then the globals. setVariable repeats the search rather than sharing it:
+// this is the hottest path in the interpreter and a helper costs about 5%.
 func (i *Interpreter) lookupVariable(name string) (interface{}, bool) {
-	// Search from innermost scope outward
-	for j := len(i.scopes) - 1; j >= 0; j-- {
-		if val, ok := i.scopes[j][name]; ok {
+	scopes := i.scopes
+	for j := len(scopes) - 1; j >= i.frameBase; j-- {
+		if val, ok := scopes[j][name]; ok {
+			return val, true
+		}
+	}
+	for j := min(i.frameBase, i.globalDepth) - 1; j >= 0; j-- {
+		if val, ok := scopes[j][name]; ok {
 			return val, true
 		}
 	}
@@ -1009,14 +1050,20 @@ func undefinedVariable(name string) error {
 }
 
 func (i *Interpreter) setVariable(name string, value interface{}) {
-	// Find existing variable in any scope, or create in current scope
-	for j := len(i.scopes) - 1; j >= 0; j-- {
-		if _, ok := i.scopes[j][name]; ok {
-			i.scopes[j][name] = value
+	// Reuse an existing visible variable, or create one in the current scope
+	scopes := i.scopes
+	for j := len(scopes) - 1; j >= i.frameBase; j-- {
+		if _, ok := scopes[j][name]; ok {
+			scopes[j][name] = value
 			return
 		}
 	}
-	// Create in current scope if not found
+	for j := min(i.frameBase, i.globalDepth) - 1; j >= 0; j-- {
+		if _, ok := scopes[j][name]; ok {
+			scopes[j][name] = value
+			return
+		}
+	}
 	i.currentScope()[name] = value
 }
 
