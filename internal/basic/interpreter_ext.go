@@ -8,6 +8,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/mechanical-lich/mechanical-basic/internal/cycle"
 )
 
 // MaxCallDepth is the default limit on nested script function calls. Without
@@ -84,7 +86,7 @@ func RaiseError(args ...interface{}) (interface{}, error) {
 		if s, ok := args[0].(string); ok {
 			msg = s
 		} else {
-			msg = fmt.Sprintf("%v", args[0])
+			msg = fmt.Sprintf("%v", cycle.Cut(args[0]))
 		}
 	}
 	return nil, &ScriptError{Message: msg}
@@ -460,7 +462,12 @@ func sortedKeys(m map[string]interface{}) []string {
 func stringifyMap(m map[string]interface{}) string {
 	out, err := json.Marshal(m)
 	if err != nil {
-		return fmt.Sprintf("%v", m)
+		// Either m contains itself, which Cut mends, or it holds something
+		// JSON has no form for.
+		safe := cycle.Cut(m)
+		if out, err = json.Marshal(safe); err != nil {
+			return fmt.Sprintf("%v", safe)
+		}
 	}
 	return string(out)
 }

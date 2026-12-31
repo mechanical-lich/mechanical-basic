@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/mechanical-lich/mechanical-basic/internal/cycle"
 )
 
 // Func is the signature shared with host-registered functions.
@@ -146,6 +148,12 @@ func toText(val interface{}) string {
 	case []interface{}, map[string]interface{}:
 		out, err := json.Marshal(v)
 		if err == nil {
+			return string(out)
+		}
+		// Either it contains itself, which Cut mends, or it holds something
+		// JSON has no form for.
+		val = cycle.Cut(val)
+		if out, err = json.Marshal(val); err == nil {
 			return string(out)
 		}
 	}

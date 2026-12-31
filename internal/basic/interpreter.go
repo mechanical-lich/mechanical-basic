@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/mechanical-lich/mechanical-basic/internal/cycle"
 )
 
 // MaxIterations is the default limit for loop iterations to prevent infinite loops
@@ -537,9 +539,11 @@ func (i *Interpreter) executePrintStatement(stmt *PrintStatement) error {
 		return err
 	}
 
-	// A single item is passed through untouched so hosts still see its real type.
+	// A single item is passed through untouched so hosts still see its real
+	// type. Only a collection that contains itself is replaced by a copy that
+	// the host can safely turn into text.
 	if len(stmt.Rest) == 0 {
-		i.printFunc(val)
+		i.printFunc(cycle.Cut(val))
 		return nil
 	}
 
@@ -994,7 +998,7 @@ func (i *Interpreter) toString(val interface{}) string {
 	case map[string]interface{}:
 		return stringifyMap(v)
 	default:
-		return fmt.Sprintf("%v", v)
+		return fmt.Sprintf("%v", cycle.Cut(v))
 	}
 }
 

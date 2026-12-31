@@ -346,4 +346,9 @@ script and warns where one could be read. See *Following sensitive values* in
 the [readme](https://github.com/mechanical-lich/mechanical-basic#following-sensitive-values).
 
 Host functions can pass and return `map[string]any` and `[]any` values, which
-scripts can index directly. `Validate(code)` checks syntax without running.
+scripts can index directly. An array or map can contain itself (`a[0] = a`).
+As text it shows each collection once and `...` where one comes up again, and
+the print function receives a copy cut off in the same way. A value returned
+by `Call` or passed to a host function is not cut: formatting one that contains
+itself with `fmt` overflows the stack and ends the process, while
+`json.Marshal` returns an error. `Validate(code)` checks syntax without running.
