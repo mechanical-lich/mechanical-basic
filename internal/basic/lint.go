@@ -25,7 +25,8 @@ func (w Warning) String() string {
 // LET creates a second variable which vanishes when the loop ends, and the
 // outer variable keeps its old value. Nothing fails at runtime, which makes
 // the mistake hard to find. The other checks are in lint_checks.go,
-// lint_division.go and lint_bare.go.
+// lint_division.go, lint_bare.go and, only when the host asks for it,
+// lint_sensitive.go.
 func (i *Interpreter) Lint(code string) ([]Warning, error) {
 	cp, err := i.getOrParseProgram(code)
 	if err != nil {
@@ -63,6 +64,7 @@ func (i *Interpreter) Lint(code string) ([]Warning, error) {
 		l.checkStatements(fn.Body)
 	}
 	l.checkDivisions(cp.topLevel, funcs)
+	l.checkSensitive(cp)
 
 	sort.SliceStable(l.warnings, func(a, b int) bool {
 		if l.warnings[a].Line != l.warnings[b].Line {

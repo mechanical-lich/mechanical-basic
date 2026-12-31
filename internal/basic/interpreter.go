@@ -80,6 +80,12 @@ type Interpreter struct {
 	// Built-ins that a bare name must not call; see RequireArguments.
 	needsArgs map[string]bool
 
+	// Registered functions that are part of the language; see MarkLibraryFunctions.
+	libraryFuncs map[string]bool
+
+	// What the host declared for the check in lint_sensitive.go; nil turns it off.
+	sensitive *sensConfig
+
 	// Limits and cancellation
 	maxCallDepth int             // Max nesting of script function calls
 	callDepth    int             // Current nesting of script function calls
@@ -116,6 +122,7 @@ func NewInterpreter() *Interpreter {
 // RegisterFunction registers an external function that can be called from scripts
 func (i *Interpreter) RegisterFunction(name string, function ExternalFunc) {
 	i.externalFuncs[strings.ToLower(name)] = function
+	delete(i.libraryFuncs, strings.ToLower(name))
 }
 
 // SetMaxIterations sets the maximum loop iterations allowed

@@ -341,5 +341,9 @@ function named `push` is not second-guessed. Warnings are advice, not errors;
 the division and `IF` warnings in particular also fire on code that means
 exactly what it says.
 
+`SetSensitiveValues` adds a check that follows API keys and the like through a
+script and warns where one could be read. See *Following sensitive values* in
+the [readme](https://github.com/mechanical-lich/mechanical-basic#following-sensitive-values).
+
 Host functions can pass and return `map[string]any` and `[]any` values, which
 scripts can index directly. `Validate(code)` checks syntax without running.

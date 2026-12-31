@@ -24,6 +24,14 @@ type RuntimeError = basic.RuntimeError
 // ScriptError is an error a script raised itself with error("...").
 type ScriptError = basic.ScriptError
 
+// SensitiveValues declares, for SetSensitiveValues, which host functions
+// return a sensitive value and where such a value may go.
+type SensitiveValues = basic.SensitiveValues
+
+// AllowedArgument is a host function argument that may receive a sensitive
+// value.
+type AllowedArgument = basic.AllowedArgument
+
 type MechBasic struct {
 	interpreter *basic.Interpreter
 }
@@ -78,6 +86,7 @@ func (mb *MechBasic) RegisterMathLibrary() {
 	mb.interpreter.RegisterFunction("sin", mathlib.Sin)
 	mb.interpreter.RegisterFunction("tan", mathlib.Tan)
 	mb.interpreter.RegisterFunction("sqr", mathlib.Sqr)
+	mb.interpreter.MarkLibraryFunctions("pow", "abs", "atn", "cos", "exp", "int", "log", "rnd", "sin", "tan", "sqr")
 }
 
 func (mb *MechBasic) SetPrintFunc(fn func(value any)) {
@@ -155,6 +164,28 @@ func (mb *MechBasic) CallContext(ctx context.Context, funcName string, args ...a
 //     sides turn out to be whole numbers;
 //   - an IF with a statement after THEN that also runs on to a later ENDIF;
 //   - a variable that hides a function the script calls without parentheses.
+//
+// After SetSensitiveValues it also reports sensitive values that could be read.
 func (mb *MechBasic) Lint(code string) ([]Warning, error) {
 	return mb.interpreter.Lint(code)
+}
+
+// SetSensitiveValues makes Lint follow the values that some host functions
+// return, such as API keys, and warn where one could be read: printed, returned
+// to the host, used as an error message, or passed to a host function argument
+// that is not in decl.Allowed. It only affects Lint, never how a script runs.
+// Lint then also reads the scripts that code imports, through the import
+// resolver. Calling it again replaces the declaration; an empty one turns the
+// check off, which is the default.
+//
+//	mb.SetSensitiveValues(basic.SensitiveValues{
+//		Sources: []string{"secret"},
+//		Allowed: []basic.AllowedArgument{
+//			{Func: "http_request", Arg: 3, Name: "body"},
+//			{Func: "http_request", Arg: 4, Name: "headers"},
+//		},
+//		EntryFunctions: []string{"run"},
+//	})
+func (mb *MechBasic) SetSensitiveValues(decl SensitiveValues) {
+	mb.interpreter.SetSensitiveValues(decl)
 }
